@@ -1,0 +1,1119 @@
+<!DOCTYPE html>
+<html lang="fr" data-composition-variables="[
+    {&quot;id&quot;:&quot;lang&quot;,&quot;type&quot;:&quot;enum&quot;,&quot;label&quot;:&quot;Language&quot;,&quot;default&quot;:&quot;fr&quot;,&quot;options&quot;:[{&quot;value&quot;:&quot;fr&quot;,&quot;label&quot;:&quot;Français&quot;},{&quot;value&quot;:&quot;en&quot;,&quot;label&quot;:&quot;English&quot;}]}
+  ]">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=1080, height=1920">
+    <title>Nestor — le coach</title>
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/gsap.min.js"></script>
+    <style>
+      @font-face {
+        font-family: "Marianne";
+        src: url("assets/fonts/Marianne-Regular.woff2") format("woff2");
+        font-weight: 400;
+      }
+      @font-face {
+        font-family: "Marianne";
+        src: url("assets/fonts/Marianne-Medium.woff2") format("woff2");
+        font-weight: 500;
+      }
+      @font-face {
+        font-family: "Marianne";
+        src: url("assets/fonts/Marianne-Bold.woff2") format("woff2");
+        font-weight: 700;
+      }
+      @font-face {
+        font-family: "Marianne";
+        src: url("assets/fonts/Marianne-ExtraBold.woff2") format("woff2");
+        font-weight: 800;
+      }
+      :root {
+        --canvas: #f7f8fd;
+        --ink: #161616;
+        --muted: #4f5568;
+        --navy: #000091;
+        --navy-soft: #e3e3fd;
+        --info: #0063cb;
+        --success: #18753c;
+        --success-soft: #dffee6;
+        --warn: #b34000;
+        --warn-soft: #fff3df;
+        --red: #e1000f;
+        --card: #ffffff;
+        --line: #dde0ee;
+        --grey: #eef0f6;
+      }
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        width: 1080px;
+        height: 1920px;
+        overflow: hidden;
+        background: var(--canvas);
+      }
+      #root {
+        position: relative;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: var(--canvas);
+        font-family: "Marianne", sans-serif;
+        color: var(--ink);
+      }
+      .bg {
+        position: absolute;
+        inset: 0;
+        background: var(--canvas);
+      }
+      .flag {
+        position: absolute;
+        left: 90px;
+        top: 96px;
+        width: 150px;
+        height: 10px;
+        border-radius: 5px;
+        background: linear-gradient(90deg, var(--navy) 33%, #ffffff 33% 66%, var(--red) 66%);
+        box-shadow: 0 0 0 1px var(--line);
+      }
+      .scene {
+        position: absolute;
+        inset: 0;
+      }
+      .wrap {
+        position: absolute;
+        inset: 0;
+        padding: 190px 90px 130px;
+        display: flex;
+        flex-direction: column;
+        gap: 34px;
+      }
+      .center {
+        justify-content: center;
+        align-items: center;
+        text-align: center;
+      }
+      .round {
+        border-radius: 50%;
+        object-fit: cover;
+        background: #ffffff;
+        display: block;
+      }
+      .eyebrow {
+        display: block;
+        font-size: 36px;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: var(--navy);
+      }
+      .h2 {
+        font-size: 62px;
+        font-weight: 800;
+        line-height: 1.1;
+        letter-spacing: -0.01em;
+        color: var(--navy);
+      }
+      .head {
+        display: flex;
+        align-items: center;
+        gap: 36px;
+      }
+      .head .txt {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        min-width: 0;
+      }
+      .card {
+        background: var(--card);
+        border: 2px solid var(--line);
+        border-radius: 30px;
+        box-shadow: 0 18px 40px rgba(0, 0, 145, 0.07);
+      }
+      /* The panel, rebuilt: a tall white card holding what Nestor shows. */
+      .panel {
+        display: flex;
+        flex-direction: column;
+        gap: 26px;
+        padding: 40px 42px;
+      }
+      .caption {
+        margin-top: auto;
+        font-size: 44px;
+        line-height: 1.35;
+        font-weight: 700;
+        color: var(--navy);
+        text-align: center;
+      }
+      /* Nestor's bubble, the user's bubble. */
+      .nb {
+        display: flex;
+        align-items: flex-start;
+        gap: 20px;
+      }
+      .nb img {
+        flex: none;
+        width: 84px;
+        height: 84px;
+      }
+      .nb .b {
+        background: var(--grey);
+        border-radius: 26px;
+        padding: 24px 30px;
+        font-size: 38px;
+        line-height: 1.35;
+      }
+      .ub {
+        align-self: flex-end;
+        max-width: 80%;
+        background: var(--navy-soft);
+        border-radius: 26px;
+        padding: 22px 30px;
+        font-size: 38px;
+        line-height: 1.35;
+      }
+      .pills {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 16px;
+        padding-left: 104px;
+      }
+      .pill {
+        font-size: 33px;
+        font-weight: 500;
+        padding: 14px 28px;
+        border-radius: 999px;
+        background: #ffffff;
+        border: 2px solid var(--navy);
+        color: var(--navy);
+      }
+      .btn {
+        align-self: flex-start;
+        display: inline-flex;
+        align-items: center;
+        gap: 16px;
+        font-size: 38px;
+        font-weight: 700;
+        padding: 22px 40px;
+        border-radius: 16px;
+        background: var(--navy);
+        color: #ffffff;
+      }
+      .btn.sec {
+        background: #ffffff;
+        color: var(--navy);
+        border: 2px solid var(--navy);
+      }
+      .btn.lnk {
+        background: transparent;
+        color: var(--navy);
+        padding-left: 0;
+        text-decoration: underline;
+        font-weight: 500;
+      }
+      .btn svg {
+        width: 40px;
+        height: 40px;
+        fill: currentColor;
+      }
+      .btns {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 18px;
+      }
+      .ready {
+        border-radius: 26px;
+        border: 2px solid #9ad5ab;
+        background: #f3fbf5;
+        padding: 30px 34px;
+        display: flex;
+        flex-direction: column;
+        gap: 18px;
+      }
+      .ready .lbl,
+      .ok .lbl,
+      .warn .lbl {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        font-size: 34px;
+        font-weight: 700;
+      }
+      .ready .lbl {
+        color: var(--success);
+      }
+      .ready .lbl svg,
+      .ok .lbl svg,
+      .warn .lbl svg {
+        width: 40px;
+        height: 40px;
+        fill: currentColor;
+      }
+      .ready .t {
+        font-size: 38px;
+        line-height: 1.4;
+        background: #ffffff;
+        border-radius: 18px;
+        padding: 22px 26px;
+      }
+      mark {
+        background: transparent;
+        color: var(--success);
+        font-weight: 700;
+      }
+      .ok {
+        border-radius: 22px;
+        background: var(--success-soft);
+        padding: 24px 30px;
+        font-size: 36px;
+        line-height: 1.35;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .ok .lbl {
+        color: var(--success);
+      }
+      .warn {
+        border-radius: 22px;
+        background: var(--warn-soft);
+        padding: 26px 30px;
+        font-size: 36px;
+        line-height: 1.35;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+      }
+      .warn .lbl {
+        color: var(--warn);
+      }
+      .muted {
+        color: var(--muted);
+      }
+      .small {
+        font-size: 32px;
+      }
+      /* The message field of the conversation. */
+      .composer {
+        position: relative;
+        padding: 36px 40px 96px;
+        min-height: 230px;
+        font-size: 44px;
+        line-height: 1.35;
+      }
+      .composer .ph {
+        color: #8b90a7;
+      }
+      .composer .icons {
+        position: absolute;
+        right: 32px;
+        bottom: 26px;
+        display: flex;
+        gap: 18px;
+      }
+      .composer .icons span {
+        width: 64px;
+        height: 64px;
+        border-radius: 14px;
+        background: var(--grey);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .composer .icons span.send {
+        background: var(--navy);
+      }
+      .composer .icons svg {
+        width: 34px;
+        height: 34px;
+        fill: var(--muted);
+      }
+      .composer .icons span.send svg {
+        fill: #ffffff;
+      }
+      /* The coach in the room: one line above the field. */
+      .line {
+        display: flex;
+        align-items: flex-start;
+        gap: 18px;
+        padding: 24px 28px;
+        border-radius: 22px;
+        background: var(--navy-soft);
+        font-size: 34px;
+        line-height: 1.35;
+      }
+      .line img {
+        flex: none;
+        width: 60px;
+        height: 60px;
+      }
+      .line .links {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 26px;
+        margin-top: 10px;
+      }
+      .line .links span {
+        color: var(--navy);
+        text-decoration: underline;
+        font-weight: 500;
+        white-space: nowrap;
+      }
+      .line .x {
+        flex: none;
+        width: 44px;
+        height: 44px;
+        fill: var(--muted);
+      }
+      /* The conversation, in grey, when it matters. */
+      .chat {
+        display: flex;
+        flex-direction: column;
+        gap: 18px;
+        padding: 30px 34px;
+        border-radius: 26px;
+        background: var(--grey);
+      }
+      .chat .u {
+        align-self: flex-end;
+        background: #ffffff;
+        border-radius: 18px;
+        padding: 16px 26px;
+        font-size: 36px;
+      }
+      .chat .a {
+        font-size: 36px;
+        line-height: 1.4;
+      }
+      /* The workshop. */
+      .steps {
+        display: flex;
+        gap: 14px;
+        flex-wrap: wrap;
+      }
+      .step {
+        font-size: 30px;
+        font-weight: 700;
+        padding: 10px 22px;
+        border-radius: 999px;
+        background: var(--grey);
+        color: var(--muted);
+      }
+      .step.on {
+        background: var(--navy);
+        color: #ffffff;
+      }
+      .fact {
+        border-radius: 22px;
+        border: 2px solid var(--line);
+        padding: 24px 28px;
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+        font-size: 34px;
+      }
+      .fact .q {
+        font-weight: 700;
+      }
+      .fact .mini {
+        display: flex;
+        gap: 14px;
+        flex-wrap: wrap;
+      }
+      .mini span {
+        font-size: 30px;
+        font-weight: 700;
+        padding: 12px 22px;
+        border-radius: 12px;
+        border: 2px solid var(--navy);
+        color: var(--navy);
+        background: #ffffff;
+      }
+      .field {
+        border: 2px solid var(--line);
+        border-radius: 14px;
+        padding: 16px 22px;
+        font-size: 34px;
+        min-height: 72px;
+        background: #ffffff;
+      }
+      /* The setting. */
+      .setting {
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+      }
+      .setting .lbl {
+        font-size: 36px;
+        font-weight: 700;
+      }
+      .select {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 20px;
+        border: 2px solid var(--line);
+        border-radius: 14px;
+        padding: 20px 26px;
+        font-size: 34px;
+        background: #ffffff;
+      }
+      .select svg {
+        flex: none;
+        width: 36px;
+        height: 36px;
+        fill: var(--muted);
+      }
+      .menu {
+        position: absolute;
+        left: 0;
+        right: 0;
+        top: calc(100% + 10px);
+        z-index: 2;
+        border: 2px solid var(--line);
+        border-radius: 14px;
+        overflow: hidden;
+        background: #ffffff;
+        font-size: 34px;
+        box-shadow: 0 18px 40px rgba(0, 0, 145, 0.14);
+      }
+      .menu div {
+        padding: 18px 26px;
+      }
+      .menu div.on {
+        background: var(--navy-soft);
+        font-weight: 700;
+      }
+      /* Scene 1 and 9. */
+      #s1-title,
+      #s9-title {
+        font-size: 150px;
+        font-weight: 800;
+        line-height: 1;
+        letter-spacing: -0.03em;
+        color: var(--navy);
+      }
+      #s1-sub,
+      #s9-sub {
+        font-size: 56px;
+        font-weight: 700;
+        line-height: 1.2;
+        color: var(--muted);
+        max-width: 860px;
+      }
+      #s1-art,
+      #s9-art {
+        width: 760px;
+        border-radius: 48px;
+        overflow: hidden;
+        background: #f6f8fa;
+        box-shadow: 0 30px 70px rgba(0, 0, 145, 0.12);
+      }
+      #s1-art img,
+      #s9-art img {
+        display: block;
+        width: 100%;
+        height: auto;
+      }
+      .ch {
+        opacity: 0;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root" data-composition-id="main" data-start="0" data-duration="74" data-width="1080" data-height="1920" data-fps="30">
+      <div id="ground" class="clip" data-start="0" data-duration="74" data-track-index="0">
+        <div class="bg"></div>
+        <div class="flag" id="flag"></div>
+      </div>
+
+      <!-- 1 · The coach -->
+      <section id="s1" class="scene clip" data-start="0" data-duration="5.6" data-track-index="1">
+        <div class="wrap center" id="s1-in" style="gap: 40px">
+          <div id="s1-art"><img src="assets/nestor-analyse.webp" alt=""></div>
+          <div id="s1-title" data-t="title"></div>
+          <div id="s1-sub" data-t="sub"></div>
+        </div>
+      </section>
+
+      <!-- 2 · Nothing written: Nestor writes the request with you -->
+      <section id="s2" class="scene clip" data-start="5.3" data-duration="8.7" data-track-index="2">
+        <div class="wrap" id="s2-in">
+          <div class="head" id="s2-head">
+            <img class="round" src="assets/nestor-ecrire.webp" alt="" style="width: 170px; height: 170px">
+            <div class="txt"><span class="eyebrow" data-t="n1"></span><div class="h2" data-t="h1"></div></div>
+          </div>
+          <div class="card panel" id="s2-panel">
+            <div class="btn" id="s2-help"><svg viewBox="0 0 24 24"><path d="M3 17.25V21h3.75L17.8 9.94l-3.75-3.75L3 17.25zM20.7 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z" /></svg><span data-t="helpWrite"></span></div>
+            <div class="nb" id="s2-q1"><img class="round" src="assets/nestor-avatar.webp" alt=""><div class="b" data-t="q1"></div></div>
+            <div class="pills" id="s2-pills">
+              <span class="pill" data-t="p1a"></span><span class="pill" data-t="p1b"></span><span class="pill" data-t="p1c"></span><span class="pill" data-t="p1d"></span>
+            </div>
+            <div class="ub" id="s2-a1" data-t="a1"></div>
+            <div class="nb" id="s2-q2"><img class="round" src="assets/nestor-avatar.webp" alt=""><div class="b" data-t="q2"></div></div>
+            <div class="ub" id="s2-a2" data-t="a2"></div>
+            <div class="ready" id="s2-ready">
+              <div class="lbl"><svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm-2 15-5-5 1.4-1.4L10 14.2l7.6-7.6L19 8z" /></svg><span data-t="ready"></span></div>
+              <div class="t" data-t="final1"></div>
+              <div class="btns"><div class="btn" id="s2-send"><svg viewBox="0 0 24 24"><path d="M2 21l21-9L2 3v7l15 2-15 2z" /></svg><span data-t="send"></span></div></div>
+            </div>
+          </div>
+          <div class="caption" id="s2-cap" data-t="cap1"></div>
+        </div>
+      </section>
+
+      <!-- 3 · While you write: one line above the field -->
+      <section id="s3" class="scene clip" data-start="13.8" data-duration="9.8" data-track-index="3">
+        <div class="wrap" id="s3-in">
+          <div class="head" id="s3-head">
+            <img class="round" src="assets/nestor-volee.webp" alt="" style="width: 170px; height: 170px">
+            <div class="txt"><span class="eyebrow" data-t="n2"></span><div class="h2" data-t="h2"></div></div>
+          </div>
+          <div style="flex: 1"></div>
+          <div class="line" id="s3-line1">
+            <img class="round" src="assets/nestor-avatar.webp" alt="">
+            <div style="flex: 1"><div data-t="close"></div><div class="links"><span data-t="take"></span></div></div>
+            <svg class="x" viewBox="0 0 24 24"><path d="M18.3 5.7 12 12l6.3 6.3-1.4 1.4L10.6 13.4 4.3 19.7 2.9 18.3 9.2 12 2.9 5.7l1.4-1.4 6.3 6.3 6.3-6.3z" /></svg>
+          </div>
+          <div class="line" id="s3-line2">
+            <img class="round" src="assets/nestor-avatar.webp" alt="">
+            <div style="flex: 1"><div data-t="tip"></div><div class="links"><span data-t="why"></span><span data-t="improve"></span><span data-t="noNeed"></span></div></div>
+            <svg class="x" viewBox="0 0 24 24"><path d="M18.3 5.7 12 12l6.3 6.3-1.4 1.4L10.6 13.4 4.3 19.7 2.9 18.3 9.2 12 2.9 5.7l1.4-1.4 6.3 6.3 6.3-6.3z" /></svg>
+          </div>
+          <div class="card composer" id="s3-composer">
+            <span class="ph" id="s3-ph" data-t="ask"></span>
+            <span id="s3-typed" data-type="typed1"></span>
+            <span id="s3-taken" data-t="taken"></span>
+            <div class="icons">
+              <span><svg viewBox="0 0 24 24"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11z" /></svg></span>
+              <span class="send"><svg viewBox="0 0 24 24"><path d="M12 4l-7 7 1.4 1.4L11 7.8V20h2V7.8l4.6 4.6L19 11z" /></svg></span>
+            </div>
+          </div>
+          <div class="caption" id="s3-cap" data-t="cap2"></div>
+        </div>
+      </section>
+
+      <!-- 4 · Read my request -->
+      <section id="s4" class="scene clip" data-start="23.3" data-duration="10.7" data-track-index="4">
+        <div class="wrap" id="s4-in">
+          <div class="head" id="s4-head">
+            <img class="round" src="assets/nestor-analyse.webp" alt="" style="width: 170px; height: 170px">
+            <div class="txt"><span class="eyebrow" data-t="n3"></span><div class="h2" data-t="h3"></div></div>
+          </div>
+          <div class="card panel" id="s4-panel">
+            <div class="muted small" data-t="yourRequest"></div>
+            <div class="field" data-t="taken"></div>
+            <div class="btn" id="s4-read"><svg viewBox="0 0 24 24"><path d="M12 4.5C7 4.5 2.7 7.6 1 12c1.7 4.4 6 7.5 11 7.5s9.3-3.1 11-7.5c-1.7-4.4-6-7.5-11-7.5zm0 12.5a5 5 0 1 1 0-10 5 5 0 0 1 0 10zm0-8a3 3 0 1 0 0 6 3 3 0 0 0 0-6z" /></svg><span data-t="read"></span></div>
+            <div class="ok" id="s4-ok"><div class="lbl"><svg viewBox="0 0 24 24"><path d="M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z" /></svg><span data-t="works"></span></div><div data-t="works1"></div></div>
+            <div class="nb" id="s4-q"><img class="round" src="assets/nestor-avatar.webp" alt=""><div class="b" data-t="q3"></div></div>
+            <div class="pills" id="s4-pills"><span class="pill" data-t="p3a"></span><span class="pill" data-t="p3b"></span><span class="pill" data-t="p3c"></span></div>
+            <div class="ub" id="s4-a" data-t="p3a"></div>
+            <div class="ready" id="s4-ready">
+              <div class="lbl"><svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm-2 15-5-5 1.4-1.4L10 14.2l7.6-7.6L19 8z" /></svg><span data-t="ready"></span></div>
+              <div class="t" id="s4-final"></div>
+              <div class="btns"><div class="btn" id="s4-send"><svg viewBox="0 0 24 24"><path d="M2 21l21-9L2 3v7l15 2-15 2z" /></svg><span data-t="send"></span></div><div class="btn sec" data-t="place"></div></div>
+            </div>
+          </div>
+          <div class="caption" id="s4-cap" data-t="cap3"></div>
+        </div>
+      </section>
+
+      <!-- 5 · After the answer -->
+      <section id="s5" class="scene clip" data-start="33.8" data-duration="10.2" data-track-index="5">
+        <div class="wrap" id="s5-in">
+          <div class="head" id="s5-head">
+            <img class="round" src="assets/nestor-aide.webp" alt="" style="width: 170px; height: 170px">
+            <div class="txt"><span class="eyebrow" data-t="n4"></span><div class="h2" data-t="h4"></div></div>
+          </div>
+          <div class="card panel" id="s5-panel">
+            <div class="nb" id="s5-q"><img class="round" src="assets/nestor-avatar.webp" alt=""><div class="b" data-t="suits"></div></div>
+            <div class="pills" id="s5-pills">
+              <span class="pill" data-t="i1"></span><span class="pill" data-t="i2"></span><span class="pill" data-t="i3"></span><span class="pill" data-t="i4"></span><span class="pill" data-t="i5"></span><span class="pill" data-t="i6"></span><span class="pill" data-t="i7"></span><span class="pill" data-t="i8"></span>
+            </div>
+            <div class="ub" id="s5-a" data-t="i2"></div>
+            <div class="ready" id="s5-ready">
+              <div class="lbl"><svg viewBox="0 0 24 24"><path d="M3 17.25V21h3.75L17.8 9.94l-3.75-3.75L3 17.25zM20.7 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z" /></svg><span data-t="correction"></span></div>
+              <div class="t" data-t="corr1"></div>
+              <div class="btns"><div class="btn" id="s5-send"><svg viewBox="0 0 24 24"><path d="M2 21l21-9L2 3v7l15 2-15 2z" /></svg><span data-t="sendA"></span></div><div class="btn sec" data-t="edit"></div></div>
+            </div>
+            <div class="nb" id="s5-sent"><img class="round" src="assets/nestor-avatar.webp" alt=""><div class="b" data-t="sent"></div></div>
+          </div>
+          <div class="caption" id="s5-cap" data-t="cap4"></div>
+        </div>
+      </section>
+
+      <!-- 6 · Before sending the answer to someone -->
+      <section id="s6" class="scene clip" data-start="43.8" data-duration="10.7" data-track-index="6">
+        <div class="wrap" id="s6-in">
+          <div class="head" id="s6-head">
+            <img class="round" src="assets/nestor-bilan.webp" alt="" style="width: 170px; height: 170px">
+            <div class="txt"><span class="eyebrow" data-t="n5"></span><div class="h2" data-t="h5"></div></div>
+          </div>
+          <div class="card panel" id="s6-panel">
+            <div class="warn" id="s6-warn">
+              <div class="lbl"><svg viewBox="0 0 24 24"><path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z" /></svg><span data-t="notReady"></span></div>
+              <div data-t="notReady1"></div>
+              <div class="btns"><div class="btn" id="s6-make"><svg viewBox="0 0 24 24"><path d="M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z" /></svg><span data-t="makeReady"></span></div></div>
+            </div>
+            <div id="s6-shop" style="display: flex; flex-direction: column; gap: 22px">
+              <div class="steps"><span class="step on" data-t="st1"></span><span class="step" data-t="st2"></span><span class="step" data-t="st3"></span></div>
+              <div class="fact" id="s6-fact">
+                <div class="q" data-t="fact"></div>
+                <div class="mini" id="s6-fact-btns"><span data-t="keep"></span><span id="s6-remove" data-t="remove"></span></div>
+                <div class="muted" id="s6-removed" data-t="removed"></div>
+              </div>
+              <div class="fact" id="s6-gap">
+                <div class="q" data-t="gap"></div>
+                <div class="field" id="s6-name"><span class="ph" id="s6-name-ph" data-t="gapPh"></span><span id="s6-name-typed" data-type="name"></span></div>
+              </div>
+              <div class="ok" id="s6-ok">
+                <div class="lbl"><svg viewBox="0 0 24 24"><path d="M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z" /></svg><span data-t="readyCopy"></span></div>
+                <div class="btns"><div class="btn sec" data-t="copySubject"></div><div class="btn" data-t="copyBody"></div></div>
+              </div>
+            </div>
+          </div>
+          <div class="caption" id="s6-cap" data-t="cap5"></div>
+        </div>
+      </section>
+
+      <!-- 7 · The Assistant did not understand -->
+      <section id="s7" class="scene clip" data-start="54.3" data-duration="7.7" data-track-index="7">
+        <div class="wrap" id="s7-in">
+          <div class="head" id="s7-head">
+            <img class="round" src="assets/nestor-aide.webp" alt="" style="width: 170px; height: 170px">
+            <div class="txt"><span class="eyebrow" data-t="n6"></span><div class="h2" data-t="h6"></div></div>
+          </div>
+          <div class="chat" id="s7-chat">
+            <div class="u" data-t="ddz"></div>
+            <div class="a" data-t="notUnderstood"></div>
+          </div>
+          <div class="card panel" id="s7-panel">
+            <div class="nb"><img class="round" src="assets/nestor-avatar.webp" alt=""><div class="b" data-t="redoQ"></div></div>
+            <div class="btns"><div class="btn" id="s7-redo"><svg viewBox="0 0 24 24"><path d="M12 5V2L7 7l5 5V8a6 6 0 1 1-6 6H4a8 8 0 1 0 8-9z" /></svg><span data-t="redo"></span></div><div class="btn lnk" data-t="others"></div></div>
+          </div>
+          <div class="caption" id="s7-cap" data-t="cap6"></div>
+        </div>
+      </section>
+
+      <!-- 8 · My coach: the setting -->
+      <section id="s8" class="scene clip" data-start="61.8" data-duration="7.2" data-track-index="8">
+        <div class="wrap" id="s8-in">
+          <div class="head" id="s8-head">
+            <img class="round" src="assets/nestor-accueil.webp" alt="" style="width: 170px; height: 170px">
+            <div class="txt"><span class="eyebrow" data-t="n7"></span><div class="h2" data-t="h7"></div></div>
+          </div>
+          <div class="card panel" id="s8-panel">
+            <div class="setting">
+              <div class="lbl" data-t="stepsIn"></div>
+              <div style="position: relative">
+                <div class="select" id="s8-select"><span style="position: relative; flex: 1"><span id="s8-v1" data-t="auto"></span><span id="s8-v2" data-t="onDemand" style="position: absolute; left: 0; top: 0"></span></span><svg viewBox="0 0 24 24"><path d="M7 10l5 5 5-5z" /></svg></div>
+                <div class="menu" id="s8-menu"><div class="on" id="s8-m1" data-t="auto"></div><div id="s8-m2" data-t="onDemand"></div></div>
+              </div>
+              <div class="muted small" id="s8-desc1" data-t="autoD"></div>
+              <div class="muted small" id="s8-desc2" data-t="onDemandD"></div>
+            </div>
+          </div>
+          <div class="caption" id="s8-cap" data-t="cap7"></div>
+        </div>
+      </section>
+
+      <!-- 9 · Outro -->
+      <section id="s9" class="scene clip" data-start="68.8" data-duration="5.2" data-track-index="9">
+        <div class="wrap center" id="s9-in" style="gap: 44px">
+          <div id="s9-art"><img src="assets/nestor.webp" alt=""></div>
+          <div id="s9-title" data-t="title"></div>
+          <div id="s9-sub" data-t="outro"></div>
+        </div>
+      </section>
+    </div>
+
+    <script>
+      const STRINGS = {
+        fr: {
+          title: "Le coach",
+          sub: "Nestor vous aide avant, pendant et après votre demande.",
+          n1: "1 · Rien d’écrit ?",
+          h1: "Nestor écrit la demande avec vous",
+          helpWrite: "M’aider à écrire ma demande",
+          q1: "Avec plaisir. Que voulez-vous obtenir ?",
+          p1a: "Un courriel",
+          p1b: "Un résumé",
+          p1c: "Une réponse à un usager",
+          p1d: "Autre chose",
+          a1: "Un courriel",
+          q2: "Pour qui, et pour dire quoi ?",
+          a2: "À mon équipe : les nouveaux horaires",
+          ready: "Votre demande est prête",
+          final1: "Rédige un courriel à mon équipe pour annoncer les nouveaux horaires à partir du 1er novembre : court, ton cordial, les horaires en gras.",
+          send: "L’envoyer à l’Assistant",
+          cap1: "Deux ou trois questions, et la demande est écrite.",
+          n2: "2 · Pendant que vous écrivez",
+          h2: "Une ligne, à une pause, seulement si ça change la réponse",
+          ask: "Poser une question",
+          typed1: "fais une synthèse",
+          close: "Une demande proche de la vôtre : « Fais une synthèse d’une page pour ma direction »",
+          take: "La prendre",
+          taken: "Fais une synthèse d’une page pour ma direction",
+          tip: "Donnez le texte à résumer : collez le rapport, l’IA ne l’inventera pas.",
+          why: "Pourquoi ?",
+          improve: "Améliorer avec Nestor · 1 min",
+          noNeed: "Pas besoin ici",
+          cap2: "Il se tait quand la demande est bonne. Rien n’est envoyé à l’Assistant.",
+          n3: "3 · Lire ma demande",
+          h3: "Ce qui va bien, ce qui manque",
+          yourRequest: "Votre demande",
+          read: "Lire ma demande",
+          works: "Ce qui fonctionne",
+          works1: "Vous dites quoi faire, pour qui, et la longueur.",
+          q3: "Qu’est-ce qui compte le plus pour votre direction ?",
+          p3a: "Les décisions",
+          p3b: "Les coûts",
+          p3c: "Les délais",
+          final3: "Fais une synthèse d’une page de ce rapport pour ma direction : <mark>les décisions d’abord</mark>, puis <mark>les délais</mark>, <mark>sans jargon</mark>.",
+          place: "Placer dans la zone de message",
+          cap3: "Une version renforcée, à envoyer en un clic.",
+          n4: "4 · Après la réponse",
+          h4: "Elle vous convient ?",
+          suits: "L’Assistant a répondu. Elle vous convient ?",
+          i1: "Oui",
+          i2: "Trop longue",
+          i3: "Difficile à comprendre",
+          i4: "Le ton ne convient pas",
+          i5: "Pas le bon format",
+          i6: "Il manque quelque chose",
+          i7: "Ce n’est pas ce que je voulais",
+          i8: "Je ne suis pas sûr qu’elle soit exacte",
+          correction: "Correction préparée",
+          corr1: "Garde les mêmes informations, mais en deux fois moins de texte : des phrases courtes, une idée par ligne.",
+          sendA: "Envoyer à l’Assistant",
+          edit: "Modifier",
+          sent: "Envoyé. Je suis là quand la réponse arrive.",
+          cap4: "Une correction ciblée. Sans tout recommencer.",
+          n5: "5 · Avant de l’envoyer à quelqu’un",
+          h5: "Nestor vérifie la réponse",
+          notReady: "Cette réponse n’est pas encore prête à être envoyée",
+          notReady1: "1 élément à compléter · 1 fait que votre demande ne donnait pas",
+          makeReady: "La rendre prête avec Nestor",
+          st1: "1. Vérifier les faits",
+          st2: "2. Compléter",
+          st3: "3. Relire et copier",
+          fact: "Le délai de traitement : « 15 jours »",
+          keep: "C’est juste, j’ai vérifié",
+          remove: "Retirer cette phrase",
+          removed: "Cette phrase est retirée.",
+          gap: "Votre nom",
+          gapPh: "À compléter",
+          name: "Claire Martin",
+          readyCopy: "Prête à copier dans votre courriel",
+          copySubject: "Copier l’objet",
+          copyBody: "Copier le message",
+          cap5: "Rien d’inventé ne part. Vous copiez, vous envoyez.",
+          n6: "6 · L’Assistant n’a pas compris ?",
+          h6: "Le problème vient de la demande",
+          ddz: "dd dz",
+          notUnderstood: "Je ne comprends pas votre demande. Pourriez-vous la reformuler ?",
+          redoQ: "L’Assistant n’a pas compris votre demande. On la refait ensemble ? Je vous pose deux questions.",
+          redo: "Refaire ma demande avec Nestor",
+          others: "Voir les autres choix",
+          cap6: "Nestor la refait avec vous, question par question.",
+          n7: "Mon coach",
+          h7: "Vous décidez quand il intervient",
+          stepsIn: "Nestor intervient",
+          auto: "De lui-même, pendant que j’écris et après la réponse",
+          onDemand: "Seulement quand je le lui demande",
+          autoD: "Une demande proche quand vous commencez, un conseil à une pause, la vérification de la réponse. Rien n’est envoyé à l’Assistant.",
+          onDemandD: "Rien ne se déclenche seul. « Lire ma demande » et « Vérifier cette réponse » restent à un clic.",
+          cap7: "De lui-même, ou seulement quand vous l’appelez.",
+          outro: "Avant, pendant, après : Nestor est là.",
+        },
+        en: {
+          title: "The coach",
+          sub: "Nestor helps you before, while and after your request.",
+          n1: "1 · Nothing written?",
+          h1: "Nestor writes the request with you",
+          helpWrite: "Help me write my request",
+          q1: "Gladly. What do you want to get?",
+          p1a: "An email",
+          p1b: "A summary",
+          p1c: "A reply to a member of the public",
+          p1d: "Something else",
+          a1: "An email",
+          q2: "To whom, and to say what?",
+          a2: "To my team: the new opening hours",
+          ready: "Your request is ready",
+          final1: "Write an email to my team announcing the new opening hours from 1 November: short, cordial tone, the hours in bold.",
+          send: "Send it to the Assistant",
+          cap1: "Two or three questions, and the request is written.",
+          n2: "2 · While you write",
+          h2: "One line, at a pause, only when it changes the answer",
+          ask: "Ask a question",
+          typed1: "write a summary",
+          close: "A request close to yours: “Write a one-page summary for my management”",
+          take: "Take it",
+          taken: "Write a one-page summary for my management",
+          tip: "Give the text to summarise: paste the report, the AI will not make it up.",
+          why: "Why?",
+          improve: "Improve it with Nestor · 1 min",
+          noNeed: "Not needed here",
+          cap2: "It stays quiet when the request is good. Nothing is sent to the Assistant.",
+          n3: "3 · Read my request",
+          h3: "What works, what is missing",
+          yourRequest: "Your request",
+          read: "Read my request",
+          works: "What works",
+          works1: "You say what to do, for whom, and the length.",
+          q3: "What matters most to your management?",
+          p3a: "The decisions",
+          p3b: "The costs",
+          p3c: "The deadlines",
+          final3: "Write a one-page summary of this report for my management: <mark>the decisions first</mark>, then <mark>the deadlines</mark>, <mark>no jargon</mark>.",
+          place: "Put in the message field",
+          cap3: "A stronger version, sent in one click.",
+          n4: "4 · After the answer",
+          h4: "Does it suit you?",
+          suits: "The Assistant has answered. Does it suit you?",
+          i1: "Yes",
+          i2: "Too long",
+          i3: "Hard to understand",
+          i4: "The tone does not suit",
+          i5: "Not the right format",
+          i6: "Something is missing",
+          i7: "Not what I wanted",
+          i8: "I am not sure it is accurate",
+          correction: "Correction ready",
+          corr1: "Keep the same information, but in half the text: short sentences, one idea per line.",
+          sendA: "Send to the Assistant",
+          edit: "Edit",
+          sent: "Sent. I will be here when the answer arrives.",
+          cap4: "A targeted correction. Without starting over.",
+          n5: "5 · Before sending it to someone",
+          h5: "Nestor checks the answer",
+          notReady: "This answer is not ready to be sent yet",
+          notReady1: "1 part to complete · 1 fact your request did not give",
+          makeReady: "Make it ready with Nestor",
+          st1: "1. Check the facts",
+          st2: "2. Complete",
+          st3: "3. Read again and copy",
+          fact: "The processing time: “15 days”",
+          keep: "It is right, I checked",
+          remove: "Take this sentence away",
+          removed: "This sentence is taken away.",
+          gap: "Your name",
+          gapPh: "To complete",
+          name: "Claire Martin",
+          readyCopy: "Ready to copy into your email",
+          copySubject: "Copy the subject",
+          copyBody: "Copy the message",
+          cap5: "Nothing made up goes out. You copy, you send.",
+          n6: "6 · The Assistant did not understand?",
+          h6: "The request is the problem",
+          ddz: "dd dz",
+          notUnderstood: "I do not understand your request. Could you rephrase it?",
+          redoQ: "The Assistant did not understand your request. Shall we redo it together? I will ask you two questions.",
+          redo: "Redo my request with Nestor",
+          others: "See the other choices",
+          cap6: "Nestor redoes it with you, one question at a time.",
+          n7: "My coach",
+          h7: "You decide when it steps in",
+          stepsIn: "Nestor steps in",
+          auto: "By itself, while I write and after the answer",
+          onDemand: "Only when I ask",
+          autoD: "A close request when you start, a tip at a pause, the check of the answer. Nothing is sent to the Assistant.",
+          onDemandD: "Nothing starts by itself. “Read my request” and “Check this answer” stay one click away.",
+          cap7: "By itself, or only when you call it.",
+          outro: "Before, while, after: Nestor is there.",
+        },
+      };
+
+      const vars = (window.__hyperframes && window.__hyperframes.getVariables && window.__hyperframes.getVariables()) || {};
+      const lang = vars.lang === "en" ? "en" : "fr";
+      const S = STRINGS[lang];
+      document.documentElement.lang = lang;
+      document.querySelectorAll("[data-t]").forEach((el) => {
+        el.textContent = S[el.dataset.t];
+      });
+      document.getElementById("s4-final").innerHTML = S.final3;
+      // One span per character for what is typed in.
+      document.querySelectorAll("[data-type]").forEach((el) => {
+        [...S[el.dataset.type]].forEach((ch) => {
+          const span = document.createElement("span");
+          span.textContent = ch;
+          span.className = "ch";
+          el.appendChild(span);
+        });
+      });
+
+      const tl = gsap.timeline({ paused: true });
+      const out = "power3.out";
+      // What comes later is out of the flow until it shows: a panel grows as
+      // Nestor speaks, instead of standing empty at its final height.
+      const show = (sel, at, y = 36, d = 0.6) => {
+        tl.set(sel, { clearProps: "display" }, at);
+        tl.fromTo(sel, { opacity: 0, y }, { opacity: 1, y: 0, duration: d, ease: out }, at);
+      };
+      const hide = (sel, at, d = 0.45) => tl.to(sel, { opacity: 0, y: -30, duration: d, ease: "power2.in" }, at);
+      // A press: the button or pill fills, then settles.
+      const press = (sel, at) => {
+        tl.to(sel, { scale: 0.94, duration: 0.12, ease: "power1.inOut" }, at);
+        tl.to(sel, { scale: 1, duration: 0.2, ease: "back.out(2)" }, at + 0.12);
+      };
+      const fill = (sel, at) =>
+        tl.to(sel, { backgroundColor: "#000091", color: "#ffffff", borderColor: "#000091", duration: 0.25 }, at);
+      const type = (sel, at, step = 0.05) =>
+        tl.fromTo(`${sel} .ch`, { opacity: 0 }, { opacity: 1, duration: 0.01, stagger: step }, at);
+      const later = (sel) => gsap.set(sel, { opacity: 0, display: "none" });
+      // Fades out, then leaves the flow: what follows takes its place.
+      const gone = (sel, at) => {
+        tl.to(sel, { opacity: 0, duration: 0.3, ease: "power2.in" }, at);
+        tl.set(sel, { display: "none" }, at + 0.3);
+      };
+
+      // Ground
+      tl.fromTo("#flag", { scaleX: 0, transformOrigin: "0% 50%" }, { scaleX: 1, duration: 0.8, ease: out }, 0.2);
+
+      // 1 · The coach (0 – 5.6)
+      tl.fromTo("#s1-art", { opacity: 0, y: 60, scale: 0.94 }, { opacity: 1, y: 0, scale: 1, duration: 0.9, ease: out }, 0.2);
+      tl.to("#s1-art img", { scale: 1.05, duration: 4.6, ease: "none" }, 0.2);
+      tl.fromTo("#s1-title", { opacity: 0, y: 50, scale: 0.94 }, { opacity: 1, y: 0, scale: 1, duration: 0.8, ease: "back.out(1.6)" }, 0.8);
+      show("#s1-sub", 1.4);
+      hide("#s1-in", 5.1);
+
+      // 2 · Nothing written (5.3 – 14)
+      later("#s2-q1, #s2-pills, #s2-a1, #s2-q2, #s2-a2, #s2-ready, #s2-cap");
+      show("#s2-head", 5.5);
+      show("#s2-panel", 5.8, 50);
+      press("#s2-help", 6.7);
+      show("#s2-q1", 7.2, 24);
+      show("#s2-pills", 7.6, 20);
+      fill("#s2-pills .pill:nth-child(1)", 8.6);
+      press("#s2-pills .pill:nth-child(1)", 8.6);
+      show("#s2-a1", 9.0, 20);
+      gone("#s2-pills", 9.0);
+      show("#s2-q2", 9.6, 24);
+      show("#s2-a2", 10.5, 20);
+      show("#s2-ready", 11.3, 40);
+      press("#s2-send", 12.6);
+      show("#s2-cap", 11.9, 20);
+      hide("#s2-in", 13.6);
+
+      // 3 · While you write (13.8 – 23.6)
+      later("#s3-line1, #s3-line2, #s3-taken, #s3-cap");
+      tl.set("#s3-typed", { display: "none" }, 18.75);
+      show("#s3-head", 14.0);
+      show("#s3-composer", 14.3, 40);
+      tl.to("#s3-ph", { opacity: 0, duration: 0.2 }, 14.9);
+      tl.set("#s3-ph", { display: "none" }, 15.1);
+      type("#s3-typed", 15.0, 0.06);
+      show("#s3-line1", 17.0, 24);
+      tl.to("#s3-line1 .links span", { scale: 1.08, duration: 0.15, yoyo: true, repeat: 1, transformOrigin: "0% 50%" }, 18.4);
+      tl.to("#s3-typed", { opacity: 0, duration: 0.2 }, 18.7);
+      tl.set("#s3-taken", { clearProps: "display" }, 18.8);
+      tl.to("#s3-taken", { opacity: 1, duration: 0.3 }, 18.8);
+      hide("#s3-line1", 19.3, 0.3);
+      show("#s3-line2", 19.9, 24);
+      show("#s3-cap", 20.6, 20);
+      hide("#s3-in", 23.2);
+
+      // 4 · Read my request (23.3 – 34)
+      later("#s4-ok, #s4-q, #s4-pills, #s4-a, #s4-ready, #s4-cap");
+      show("#s4-head", 23.5);
+      show("#s4-panel", 23.8, 50);
+      press("#s4-read", 24.8);
+      gone("#s4-read", 25.2);
+      show("#s4-ok", 25.5, 24);
+      show("#s4-q", 26.4, 24);
+      show("#s4-pills", 26.8, 20);
+      fill("#s4-pills .pill:nth-child(1)", 28.0);
+      press("#s4-pills .pill:nth-child(1)", 28.0);
+      show("#s4-a", 28.4, 20);
+      gone("#s4-pills", 28.4);
+      show("#s4-ready", 29.2, 40);
+      tl.fromTo("#s4-final mark", { color: "#161616" }, { color: "#18753c", duration: 0.35, stagger: 0.35 }, 29.8);
+      show("#s4-cap", 30.4, 20);
+      press("#s4-send", 32.2);
+      hide("#s4-in", 33.6);
+
+      // 5 · After the answer (33.8 – 44)
+      later("#s5-pills, #s5-a, #s5-ready, #s5-sent, #s5-cap");
+      show("#s5-head", 34.0);
+      show("#s5-panel", 34.3, 50);
+      show("#s5-pills", 35.0, 20);
+      fill("#s5-pills .pill:nth-child(2)", 36.4);
+      press("#s5-pills .pill:nth-child(2)", 36.4);
+      show("#s5-a", 36.8, 20);
+      gone("#s5-pills", 36.8);
+      show("#s5-ready", 37.5, 40);
+      press("#s5-send", 39.4);
+      show("#s5-sent", 39.9, 24);
+      show("#s5-cap", 40.6, 20);
+      hide("#s5-in", 43.6);
+
+      // 6 · Before sending it to someone (43.8 – 54.5)
+      later("#s6-shop, #s6-removed, #s6-ok, #s6-cap");
+      show("#s6-head", 44.0);
+      show("#s6-panel", 44.3, 50);
+      press("#s6-make", 46.0);
+      gone("#s6-warn", 46.4);
+      show("#s6-shop", 46.7, 30);
+      press("#s6-remove", 48.2);
+      gone("#s6-fact-btns", 48.5);
+      tl.set("#s6-removed", { clearProps: "display" }, 48.7);
+      tl.to("#s6-removed", { opacity: 1, duration: 0.3 }, 48.7);
+      tl.to("#s6-fact", { backgroundColor: "#dffee6", borderColor: "#9ad5ab", duration: 0.3 }, 48.7);
+      tl.to(".steps .step:nth-child(1)", { backgroundColor: "#eef0f6", color: "#4f5568", duration: 0.25 }, 49.2);
+      tl.to(".steps .step:nth-child(2)", { backgroundColor: "#000091", color: "#ffffff", duration: 0.25 }, 49.2);
+      tl.to("#s6-name-ph", { opacity: 0, duration: 0.2 }, 49.6);
+      tl.set("#s6-name-ph", { display: "none" }, 49.8);
+      type("#s6-name-typed", 49.7, 0.07);
+      tl.to("#s6-name", { borderColor: "#18753c", duration: 0.3 }, 50.8);
+      tl.to(".steps .step:nth-child(2)", { backgroundColor: "#eef0f6", color: "#4f5568", duration: 0.25 }, 51.2);
+      tl.to(".steps .step:nth-child(3)", { backgroundColor: "#000091", color: "#ffffff", duration: 0.25 }, 51.2);
+      show("#s6-ok", 51.5, 24);
+      show("#s6-cap", 52.0, 20);
+      hide("#s6-in", 54.1);
+
+      // 7 · The Assistant did not understand (54.3 – 62)
+      later("#s7-panel, #s7-cap");
+      show("#s7-head", 54.5);
+      show("#s7-chat", 54.9, 40);
+      show("#s7-panel", 56.2, 40);
+      press("#s7-redo", 58.2);
+      show("#s7-cap", 58.8, 20);
+      hide("#s7-in", 61.6);
+
+      // 8 · My coach (61.8 – 69)
+      later("#s8-menu, #s8-desc2, #s8-cap");
+      gsap.set("#s8-v2", { opacity: 0 });
+      show("#s8-head", 62.0);
+      show("#s8-panel", 62.3, 50);
+      press("#s8-select", 63.6);
+      tl.set("#s8-menu", { clearProps: "display" }, 63.9);
+      tl.fromTo("#s8-menu", { opacity: 0, y: -12 }, { opacity: 1, y: 0, duration: 0.3, ease: out }, 63.9);
+      press("#s8-m2", 65.2);
+      tl.to("#s8-m1", { backgroundColor: "#ffffff", fontWeight: 400, duration: 0.2 }, 65.2);
+      tl.to("#s8-m2", { backgroundColor: "#e3e3fd", fontWeight: 700, duration: 0.2 }, 65.2);
+      tl.to("#s8-menu", { opacity: 0, y: -12, duration: 0.25, ease: "power2.in" }, 65.8);
+      tl.to("#s8-desc1", { opacity: 0, duration: 0.2 }, 65.9);
+      tl.set("#s8-desc2", { clearProps: "display" }, 66.1);
+      tl.to("#s8-desc2", { opacity: 1, duration: 0.3 }, 66.1);
+      tl.to("#s8-v1", { opacity: 0, duration: 0.2 }, 65.9);
+      tl.to("#s8-v2", { opacity: 1, duration: 0.2 }, 65.9);
+      show("#s8-cap", 66.3, 20);
+      hide("#s8-in", 68.6);
+
+      // 9 · Outro (68.8 – 74)
+      tl.fromTo("#s9-art", { opacity: 0, scale: 0.9 }, { opacity: 1, scale: 1, duration: 0.8, ease: out }, 68.9);
+      show("#s9-title", 69.3);
+      show("#s9-sub", 69.8);
+
+      window.__timelines = window.__timelines || {};
+      window.__timelines["main"] = tl;
+      tl.seek(0);
+    </script>
+  </body>
+</html>
