@@ -13,14 +13,14 @@ export const fetchAPI = async (
   const apiUrl = `${baseApiUrl(apiVersion)}${input}`;
   const csrfToken = getCSRFToken();
 
-  const headers = {
-    'Content-Type': 'application/json',
-    ...init?.headers,
-    ...(csrfToken && { 'X-CSRFToken': csrfToken }),
-  };
-
+  const headers = new Headers(init?.headers);
   if (init?.withoutContentType) {
-    delete headers?.['Content-Type' as keyof typeof headers];
+    headers.delete('Content-Type');
+  } else if (!headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+  if (csrfToken) {
+    headers.set('X-CSRFToken', csrfToken);
   }
 
   return await fetch(apiUrl, {

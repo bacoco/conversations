@@ -288,6 +288,7 @@ export const SourceItem: React.FC<SourceItemProps> = ({
         $width="100%"
       >
         <StyledLink
+          external
           href={url}
           target="_blank"
           rel="noopener noreferrer"

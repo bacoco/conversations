@@ -1,6 +1,7 @@
 import { CunninghamProvider } from '@gouvfr-lasuite/cunningham-react';
 import * as Sentry from '@sentry/react';
 import {
+  MutationCache,
   QueryCache,
   QueryClient,
   QueryClientProvider,
@@ -36,28 +37,24 @@ const onAnyError = (error: unknown) => {
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: { staleTime: 1000 * 60 * 3, retry: 1 },
-    mutations: {
-      onError: (error) => {
-        onAnyError(error);
-        // Mutations-only: a 401 here means an authenticated action was
-        // rejected — bounce the user to the login wall. Queries deliberately
-        // do not trigger this (a 401 on useAuthQuery is the normal logged-out
-        // state and must not redirect, otherwise /401 → useAuthQuery → /401
-        // becomes an infinite loop).
-        if (
-          error instanceof Error &&
-          'status' in error &&
-          error.status === 401
-        ) {
-          void queryClient.resetQueries({ queryKey: [KEY_AUTH] });
-          setAuthUrl();
-          if (typeof window !== 'undefined') {
-            window.location.href = '/401';
-          }
-        }
-      },
-    },
   },
+  mutationCache: new MutationCache({
+    onError: (error) => {
+      onAnyError(error);
+      // Mutations-only: a 401 here means an authenticated action was
+      // rejected — bounce the user to the login wall. Queries deliberately
+      // do not trigger this (a 401 on useAuthQuery is the normal logged-out
+      // state and must not redirect, otherwise /401 → useAuthQuery → /401
+      // becomes an infinite loop).
+      if (error instanceof Error && 'status' in error && error.status === 401) {
+        void queryClient.resetQueries({ queryKey: [KEY_AUTH] });
+        setAuthUrl();
+        if (typeof window !== 'undefined') {
+          window.location.href = `${import.meta.env.BASE_URL}401`;
+        }
+      }
+    },
+  }),
   queryCache: new QueryCache({ onError: onAnyError }),
 });
 

@@ -14,16 +14,16 @@
  *   - `data`: The optional data passed in
  */
 export const errorCauses = async (response: Response, data?: unknown) => {
-  const errorsBody = (await response.json()) as Record<
-    string,
-    string | string[]
-  > | null;
-
-  const causes = errorsBody
-    ? Object.entries(errorsBody)
-        .map(([, value]) => value)
-        .flat()
-    : undefined;
+  let causes: string[] | undefined;
+  try {
+    const errorsBody = (await response.json()) as Record<
+      string,
+      string | string[]
+    > | null;
+    causes = errorsBody ? Object.values(errorsBody).flat() : undefined;
+  } catch {
+    // Proxies can return HTML or an empty body while retaining the HTTP status.
+  }
 
   const retryAfter = Number(response.headers.get('Retry-After'));
 

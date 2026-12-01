@@ -117,6 +117,7 @@ export const Footer = () => {
             {externalLinks &&
               externalLinks.map(({ label, href }) => (
                 <StyledLink
+                  external
                   key={label}
                   href={href}
                   target="_blank"
@@ -153,6 +154,7 @@ export const Footer = () => {
           {legalLinks &&
             legalLinks.map(({ label, href }) => (
               <StyledLink
+                external
                 key={label}
                 href={href}
                 target="_blank"
@@ -197,6 +199,7 @@ export const Footer = () => {
             {bottomInformation.label}{' '}
             {bottomInformation.link && (
               <StyledLink
+                external
                 href={bottomInformation.link.href}
                 target="_blank"
                 rel="noopener noreferrer"

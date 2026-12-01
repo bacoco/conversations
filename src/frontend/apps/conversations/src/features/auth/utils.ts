@@ -10,10 +10,14 @@ export const getUserFullName = (user: User, fallback: string) =>
   user.full_name || user.email || user.short_name || fallback;
 
 export const getAuthUrl = () => {
-  const path_auth = localStorage.getItem(PATH_AUTH_LOCAL_STORAGE);
-  if (path_auth) {
-    localStorage.removeItem(PATH_AUTH_LOCAL_STORAGE);
-    return path_auth;
+  try {
+    const path = localStorage.getItem(PATH_AUTH_LOCAL_STORAGE);
+    if (path) {
+      localStorage.removeItem(PATH_AUTH_LOCAL_STORAGE);
+      return path;
+    }
+  } catch {
+    // When storage is unavailable, the default post-login route still works.
   }
 };
 
@@ -22,7 +26,11 @@ export const setAuthUrl = () => {
   const base = import.meta.env.BASE_URL.replace(/\/$/, '');
   const path = window.location.pathname.slice(base.length) || '/';
   if (path !== '/') {
-    localStorage.setItem(PATH_AUTH_LOCAL_STORAGE, path);
+    try {
+      localStorage.setItem(PATH_AUTH_LOCAL_STORAGE, path);
+    } catch {
+      // Remembering the return path is optional, unlike restoring the session.
+    }
   }
 };
 

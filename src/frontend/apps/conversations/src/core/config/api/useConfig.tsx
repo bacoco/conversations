@@ -96,7 +96,11 @@ function setCachedConfig(config: ConfigResponse) {
   // freshest config rather than the one read when the page loaded.
   cachedConfig = config;
   hasReadCachedConfig = true;
-  localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(config));
+  try {
+    localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(config));
+  } catch {
+    // The configuration is still available in memory if persistence is denied.
+  }
 }
 
 export const getConfig = async (): Promise<ConfigResponse> => {
@@ -106,8 +110,8 @@ export const getConfig = async (): Promise<ConfigResponse> => {
     throw new APIError('Failed to get the config', await errorCauses(response));
   }
 
-  const config = response.json() as Promise<ConfigResponse>;
-  setCachedConfig(await config);
+  const config = (await response.json()) as ConfigResponse;
+  setCachedConfig(config);
 
   return config;
 };

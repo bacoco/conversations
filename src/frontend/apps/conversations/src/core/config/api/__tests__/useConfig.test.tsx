@@ -3,7 +3,7 @@ import fetchMock from 'fetch-mock';
 
 import { AppWrapper } from '@/tests/utils';
 
-import { useConfig } from '../useConfig';
+import { getConfig, useConfig } from '../useConfig';
 
 const API_BASE = 'http://test.jest/api/v1.0/';
 // Kept private by the hook module, repeated here so the test can watch reads.
@@ -54,5 +54,19 @@ describe('useConfig', () => {
     expect(result.current[0].data!.LANGUAGE_CODE).toBe('en-us');
 
     getItem.mockRestore();
+  });
+
+  it('makes a fetched configuration available when the storage quota is exhausted', async () => {
+    fetchMock.get(`${API_BASE}config/`, { status: 200, body: CACHED_CONFIG });
+    const setItem = vi
+      .spyOn(Storage.prototype, 'setItem')
+      .mockImplementation(() => {
+        throw new DOMException('Storage quota reached', 'QuotaExceededError');
+      });
+    try {
+      await expect(getConfig()).resolves.toEqual(CACHED_CONFIG);
+    } finally {
+      setItem.mockRestore();
+    }
   });
 });

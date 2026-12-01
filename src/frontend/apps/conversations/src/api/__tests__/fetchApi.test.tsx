@@ -20,13 +20,30 @@ describe('fetchAPI', () => {
 
     void fetchAPI('some/url', { body: 'some body' });
 
-    expect(fetchMock.lastOptions()).toEqual({
+    const options = fetchMock.lastOptions();
+    expect(options).toMatchObject({
       body: 'some body',
       credentials: 'include',
-      headers: {
-        'Content-Type': 'application/json',
-      },
     });
+    expect(
+      new Headers(options?.headers as HeadersInit | undefined).get(
+        'content-type',
+      ),
+    ).toBe('application/json');
+  });
+
+  it('forwards a Headers object and keeps the default content type', async () => {
+    fetchMock.mock('http://test.jest/api/v1.0/some/url', 200);
+
+    await fetchAPI('some/url', {
+      headers: new Headers({ Accept: 'text/plain' }),
+    });
+
+    const headers = new Headers(
+      fetchMock.lastOptions()?.headers as HeadersInit | undefined,
+    );
+    expect(headers.get('accept')).toBe('text/plain');
+    expect(headers.get('content-type')).toBe('application/json');
   });
 
   it('check the versioning', () => {
@@ -43,6 +60,10 @@ describe('fetchAPI', () => {
     await fetchAPI('some/url', { withoutContentType: true });
 
     const options = fetchMock.lastOptions();
-    expect(options?.headers).not.toHaveProperty('Content-Type');
+    expect(
+      new Headers(options?.headers as HeadersInit | undefined).has(
+        'content-type',
+      ),
+    ).toBe(false);
   });
 });

@@ -22,6 +22,35 @@ describe('StyledLink', () => {
     expect(link).toHaveAttribute('href', '/test-path');
   });
 
+  it('opens the conversation under the configured base in a new tab', () => {
+    vi.stubEnv('BASE_URL', '/nestor-chat/');
+    try {
+      render(<StyledLink href="/chat/example">Conversation</StyledLink>);
+      const link = screen.getByRole('link', { name: 'Conversation' });
+      expect(link).toHaveAttribute('href', '/nestor-chat/chat/example');
+      fireEvent.click(link, { metaKey: true });
+      expect(mockNavigate).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('keeps the original href for a configured origin-relative resource', () => {
+    vi.stubEnv('BASE_URL', '/nestor-chat/');
+    try {
+      render(
+        <StyledLink href="/mentions-legales" external target="_blank">
+          Legal notice
+        </StyledLink>,
+      );
+      expect(
+        screen.getByRole('link', { name: 'Legal notice' }),
+      ).toHaveAttribute('href', '/mentions-legales');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('should navigate using router.push on click', async () => {
     const user = userEvent.setup();
     render(<StyledLink href="/test-path">Test Link</StyledLink>);

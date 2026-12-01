@@ -16,6 +16,7 @@ const Anchor = styled.a<StyledLinkProps>`
 
 interface Props extends React.AnchorHTMLAttributes<HTMLAnchorElement> {
   href: string;
+  external?: boolean;
   $css?: string | RuleSet<object>;
 }
 
@@ -30,6 +31,7 @@ interface Props extends React.AnchorHTMLAttributes<HTMLAnchorElement> {
  */
 export const StyledLink = memo(function StyledLink({
   href,
+  external = false,
   onClick,
   ...props
 }: Props) {
@@ -50,7 +52,7 @@ export const StyledLink = memo(function StyledLink({
         return;
       }
 
-      if (props.target === '_blank') {
+      if (external || props.target === '_blank') {
         return;
       }
 
@@ -58,8 +60,11 @@ export const StyledLink = memo(function StyledLink({
       onClick?.(e);
       void navigateRef.current(href);
     },
-    [href, onClick, props.target],
+    [href, external, onClick, props.target],
   );
 
-  return <Anchor href={href} onClick={handleClick} {...props} />;
+  const appPath = !external && href.startsWith('/') && !href.startsWith('//');
+  const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+  const anchorHref = appPath ? `${base}${href}` : href;
+  return <Anchor href={anchorHref} onClick={handleClick} {...props} />;
 });

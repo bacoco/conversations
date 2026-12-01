@@ -39,6 +39,18 @@ describe('utils', () => {
       expect(result.data).toBeUndefined();
     });
 
+    it('preserves the HTTP status when a proxy returns an HTML error', async () => {
+      const response = new Response('<h1>Service unavailable</h1>', {
+        status: 503,
+        headers: { 'Retry-After': '30' },
+      });
+      await expect(errorCauses(response)).resolves.toMatchObject({
+        status: 503,
+        cause: undefined,
+        retryAfter: 30,
+      });
+    });
+
     it('reads the retry delay from the Retry-After header', async () => {
       const mockResponse = createMockResponse({ detail: 'throttled' }, 429, {
         'Retry-After': '3218',
