@@ -3,7 +3,8 @@ import { useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { css } from 'styled-components';
 
-import { Box, Icon, Text, useToast } from '@/components';
+import { Box, Icon, Text } from '@/components';
+import { useClipboard } from '@/hook/useClipboard';
 
 import type { FillMode } from '../coach/coachApi';
 import { languageName } from '../coach/language';
@@ -40,7 +41,7 @@ export const PromptFillView = ({
   mode?: FillMode;
 }) => {
   const { t, i18n } = useTranslation();
-  const { showToast } = useToast();
+  const copyToClipboard = useClipboard();
   const placePrompt = usePlacePrompt();
   const reward = useReward();
   const closeFill = usePromptToolkitStore((state) => state.closeFill);
@@ -58,11 +59,6 @@ export const PromptFillView = ({
   useEffect(() => {
     bottomRef.current?.scrollIntoView?.({ block: 'nearest' });
   }, [final, adjustments]);
-
-  const copy = async (prompt: string) => {
-    await navigator.clipboard.writeText(prompt);
-    showToast('success', t('Copied to clipboard.'), undefined, 2000);
-  };
 
   return (
     <Box $css="min-height: 100%;">
@@ -179,7 +175,9 @@ export const PromptFillView = ({
                 size="small"
                 color="neutral"
                 variant="tertiary"
-                onClick={() => void copy(final.prompt)}
+                onClick={() =>
+                  copyToClipboard(final.prompt, t('Copied to clipboard.'))
+                }
                 icon={<Icon iconName="content_copy" $size="16px" />}
               >
                 {t('Copy')}

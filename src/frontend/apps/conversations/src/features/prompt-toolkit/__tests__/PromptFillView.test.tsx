@@ -1,11 +1,12 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 import { hasPlaceholders, parseFillStep } from '../coach/coachApi';
 import { PromptFillView } from '../fill/PromptFillView';
 import { usePromptToolkitStore } from '../stores/usePromptToolkitStore';
 
+const { showToast } = vi.hoisted(() => ({ showToast: vi.fn() }));
 vi.mock('@/components/ToastProvider', () => ({
-  useToast: () => ({ showToast: vi.fn() }),
+  useToast: () => ({ showToast }),
 }));
 
 const completion = (content: object) =>
@@ -75,6 +76,53 @@ describe('guided prompt filling', () => {
       'Write an email to my team about the move.',
     );
     expect(usePromptToolkitStore.getState().fill).toBeNull();
+  });
+
+  it('reports a denied copy and lets the user copy the same prompt again', async () => {
+    const finalPrompt = 'Write a summary of the meeting.';
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(completion({ final_prompt: finalPrompt })),
+    );
+    const writeText = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('Clipboard denied'))
+      .mockResolvedValueOnce(undefined);
+    const previousClipboard = Object.getOwnPropertyDescriptor(
+      navigator,
+      'clipboard',
+    );
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
+    try {
+      render(<PromptFillView template={TEMPLATE} title="Email" />);
+      const button = await screen.findByRole('button', { name: 'Copy' });
+      fireEvent.click(button);
+      await waitFor(() =>
+        expect(showToast).toHaveBeenCalledWith(
+          'error',
+          'Failed to copy',
+          'content_copy',
+          3000,
+        ),
+      );
+      fireEvent.click(button);
+      await waitFor(() =>
+        expect(showToast).toHaveBeenCalledWith(
+          'success',
+          'Copied to clipboard.',
+          'content_copy',
+          3000,
+        ),
+      );
+      expect(writeText).toHaveBeenCalledWith(finalPrompt);
+    } finally {
+      if (previousClipboard)
+        Object.defineProperty(navigator, 'clipboard', previousClipboard);
+      else Reflect.deleteProperty(navigator, 'clipboard');
+    }
   });
 
   it('strengthens a draft, then changes the final prompt on request', async () => {

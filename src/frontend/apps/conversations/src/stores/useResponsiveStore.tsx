@@ -70,10 +70,10 @@ export const useResponsiveStore = create<UseResponsiveStore>((set) => ({
       set({ screenWidth: width });
     };
 
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const debouncedResizeHandler = () => {
-      setTimeout(() => {
-        resizeHandler();
-      }, 300);
+      clearTimeout(timer);
+      timer = setTimeout(resizeHandler, 300);
     };
 
     window.addEventListener('resize', debouncedResizeHandler);
@@ -81,6 +81,7 @@ export const useResponsiveStore = create<UseResponsiveStore>((set) => ({
     resizeHandler();
 
     return () => {
+      clearTimeout(timer);
       window.removeEventListener('resize', debouncedResizeHandler);
     };
   },

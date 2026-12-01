@@ -3,7 +3,6 @@ import { css } from 'styled-components';
 
 import { Box, Text } from '@/components';
 import { Icon } from '@/components/Icon';
-import { useResponsiveStore } from '@/stores';
 
 export type ToastType = 'success' | 'error' | 'info' | 'warning';
 
@@ -72,7 +71,6 @@ export const Toast = ({
   const [isLeaving, setIsLeaving] = useState(false);
   const config = getToastConfig(type);
   const iconToUse = icon || config.icon;
-  const { isMobile } = useResponsiveStore();
 
   useEffect(() => {
     setIsVisible(true);
@@ -128,6 +126,7 @@ export const Toast = ({
           $gap="12px"
           $flex={1}
           $justify="space-between"
+          $css="flex-wrap: wrap;"
         >
           <Text
             $weight="500"
@@ -140,7 +139,7 @@ export const Toast = ({
             {message}
           </Text>
 
-          {actionLabel && actionHref && !isMobile && (
+          {actionLabel && actionHref && (
             <a
               href={actionHref}
               target="_blank"

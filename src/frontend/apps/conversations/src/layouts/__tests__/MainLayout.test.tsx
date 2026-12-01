@@ -52,6 +52,14 @@ describe('MainLayout', () => {
     });
   });
 
+  it('removes the closed desktop panel from keyboard interaction', () => {
+    render(<MainLayout />, { wrapper: AppWrapper });
+    // eslint-disable-next-line testing-library/no-node-access
+    expect(
+      screen.getByTestId('left-panel').closest('[inert]'),
+    ).toBeInTheDocument();
+  });
+
   it('renders both config and health banners when both sources provide them', () => {
     mockUseConfig.mockReturnValue({
       data: {

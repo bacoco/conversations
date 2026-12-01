@@ -2,6 +2,7 @@
   "de": {
     "translation": {
       "ABC-1234-XY": "ABC-1234-XY",
+      "Failed to load configuration.": "Die Konfiguration konnte nicht geladen werden.",
       "Scanning replacement": "Ersatzdatei wird geprüft"
     }
   },
@@ -9,11 +10,13 @@
     "translation": {
       "Login": "Login",
       "Logout": "Logout",
+      "Failed to load configuration.": "Failed to load configuration.",
       "Scanning replacement": "Scanning replacement"
     }
   },
   "fr": {
     "translation": {
+      "Failed to load configuration.": "Impossible de charger la configuration.",
       "The new film is coming soon. Meanwhile, take the guided tour: Nestor shows you everything on the real screen.": "Le nouveau film arrive bientôt. En attendant, faites la visite guidée : Nestor vous montre tout sur le vrai écran.",
       "Resume the tour ({{n}} of {{total}})": "Reprendre la visite ({{n}} sur {{total}})",
       "End the tour": "Terminer la visite",
@@ -2133,6 +2136,7 @@
   },
   "nl": {
     "translation": {
+      "Failed to load configuration.": "De configuratie kon niet worden geladen.",
       "Scanning replacement": "Vervangend bestand wordt gescand",
       "30 sec to tell us what you think or report a bug": "30 seconden om ons te vertellen wat u ervan vindt of een bug te melden",
       "Access Denied - Error 403": "Toegang geweigerd - Fout 403",
@@ -2238,6 +2242,7 @@
   },
   "ru": {
     "translation": {
+      "Failed to load configuration.": "Не удалось загрузить конфигурацию.",
       "Scanning replacement": "Проверка файла на замену",
       "\"{{name}}\" is still uploading - retry replacement once it completes.": "\"{{name}}\" все еще загружается - попробуйте повторить замену после завершения.",
       "30 sec to tell us what you think or report a bug": "В течение 30 секунд расскажите нам, о чём вы думаете или сообщите об ошибке",
@@ -2485,6 +2490,7 @@
   },
   "uk": {
     "translation": {
+      "Failed to load configuration.": "Не вдалося завантажити конфігурацію.",
       "Scanning replacement": "Перевірка файлу на заміну",
       "\"{{name}}\" is still uploading - retry replacement once it completes.": "\"{{name}}\" все ще завантажується - спробуйте заміну після завершення.",
       "30 sec to tell us what you think or report a bug": "30 секунд, щоб розповісти нам, що ви думаєте чи повідомити про помилку",
