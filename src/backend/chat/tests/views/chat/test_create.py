@@ -12,7 +12,8 @@ from rest_framework.throttling import SimpleRateThrottle
 from core.factories import UserFactory
 
 from chat.factories import ChatConversationFactory, ChatProjectFactory
-from chat.models import ChatConversation
+from chat.models import ChatConversation, ChatProject
+from chat.serializers import ChatConversationSerializer
 from chat.tests.utils import throttle_rates
 
 pytestmark = pytest.mark.django_db
@@ -76,6 +77,32 @@ def test_create_conversation_with_project(api_client):
 
     conversation = ChatConversation.objects.get(id=response.data["id"])
     assert conversation.project == project
+
+
+@pytest.mark.django_db(transaction=True)
+def test_create_conversation_when_validated_project_is_deleted(api_client):
+    """A project deleted after validation cannot cause a failed FK insert."""
+    project = ChatProjectFactory()
+    api_client.force_login(project.owner)
+    validate_project = ChatConversationSerializer.validate_project
+
+    def delete_project_after_validation(serializer, value):
+        project_reference = validate_project(serializer, value)
+        ChatProject.objects.filter(pk=project_reference.pk).delete()
+        return project_reference
+
+    with patch.object(
+        ChatConversationSerializer, "validate_project", delete_project_after_validation
+    ):
+        response = api_client.post(
+            "/api/v1.0/chats/",
+            {"title": "New Conversation", "project": str(project.pk)},
+            format="json",
+        )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert "project" in response.data
+    assert not ChatConversation.objects.filter(owner=project.owner).exists()
 
 
 def test_create_conversation_with_other_user_project_fails(api_client):

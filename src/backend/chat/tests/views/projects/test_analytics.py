@@ -88,12 +88,15 @@ def test_update_project_is_captured(api_client):
     assert call.kwargs["properties"]["has_instructions"] is True
 
 
-def test_delete_project_is_captured(api_client):
+def test_delete_project_is_captured(api_client, django_capture_on_commit_callbacks):
     """A project that is really gone reports the identity it had."""
     project = ChatProjectFactory()
     api_client.force_login(project.owner)
 
-    with patch("core.analytics.posthog") as mock_posthog:
+    with (
+        patch("core.analytics.posthog") as mock_posthog,
+        django_capture_on_commit_callbacks(execute=True),
+    ):
         response = api_client.delete(f"/api/v1.0/projects/{project.pk}/")
 
     assert response.status_code == 204

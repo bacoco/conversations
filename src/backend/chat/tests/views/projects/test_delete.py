@@ -65,6 +65,30 @@ def test_delete_project_does_not_affect_other_conversations(api_client):
     assert ChatConversation.objects.filter(pk=other_conversation.pk).exists()
 
 
+def test_failed_project_delete_preserves_conversations_and_files(api_client):
+    """A rollback keeps the project, its conversations and their stored files."""
+    project = ChatProjectFactory(collection_id="42", number_of_conversations=1)
+    conversation = project.conversations.get()
+    attachment = ChatConversationAttachmentFactory(
+        conversation=conversation, uploaded_by=project.owner
+    )
+    api_client.force_login(project.owner)
+
+    with (
+        mock.patch("chat.views.projects.import_string") as rag_backend,
+        mock.patch("chat.views.helpers.default_storage.delete") as storage_delete,
+        mock.patch.object(ChatProject, "delete", side_effect=RuntimeError("delete failed")),
+        pytest.raises(RuntimeError, match="delete failed"),
+    ):
+        api_client.delete(f"/api/v1.0/projects/{project.pk}/")
+
+    assert ChatProject.objects.filter(pk=project.pk).exists()
+    assert ChatConversation.objects.filter(pk=conversation.pk, project=project).exists()
+    assert conversation.attachments.filter(pk=attachment.pk).exists()
+    rag_backend.assert_not_called()
+    storage_delete.assert_not_called()
+
+
 def test_delete_other_user_project_fails(api_client):
     """Test that deleting another user's project returns a 404 error."""
     project = ChatProjectFactory()
@@ -90,7 +114,9 @@ def test_delete_project_user_anonymous(api_client):
 
 
 @respx.mock
-def test_delete_project_drops_rag_collection(api_client, albert_settings):
+def test_delete_project_drops_rag_collection(
+    api_client, albert_settings, django_capture_on_commit_callbacks
+):
     """Deleting a project removes its RAG collection on the backend."""
     project = ChatProjectFactory(collection_id="42")
     delete_mock = respx.delete(f"{albert_settings.ALBERT_API_URL}/v1/collections/42").mock(
@@ -98,7 +124,8 @@ def test_delete_project_drops_rag_collection(api_client, albert_settings):
     )
 
     api_client.force_login(project.owner)
-    response = api_client.delete(f"/api/v1.0/projects/{project.pk}/")
+    with django_capture_on_commit_callbacks(execute=True):
+        response = api_client.delete(f"/api/v1.0/projects/{project.pk}/")
 
     assert response.status_code == status.HTTP_204_NO_CONTENT
     assert delete_mock.call_count == 1
@@ -106,7 +133,9 @@ def test_delete_project_drops_rag_collection(api_client, albert_settings):
 
 
 @respx.mock
-def test_delete_project_without_collection_skips_backend(api_client, albert_settings):
+def test_delete_project_without_collection_skips_backend(
+    api_client, albert_settings, django_capture_on_commit_callbacks
+):
     """A project that never indexed anything must not call the RAG backend."""
     project = ChatProjectFactory(collection_id=None)
     delete_mock = respx.delete(f"{albert_settings.ALBERT_API_URL}/v1/collections/anything").mock(
@@ -114,7 +143,8 @@ def test_delete_project_without_collection_skips_backend(api_client, albert_sett
     )
 
     api_client.force_login(project.owner)
-    response = api_client.delete(f"/api/v1.0/projects/{project.pk}/")
+    with django_capture_on_commit_callbacks(execute=True):
+        response = api_client.delete(f"/api/v1.0/projects/{project.pk}/")
 
     assert response.status_code == status.HTTP_204_NO_CONTENT
     assert delete_mock.call_count == 0
@@ -122,7 +152,9 @@ def test_delete_project_without_collection_skips_backend(api_client, albert_sett
 
 
 @respx.mock
-def test_delete_project_succeeds_when_backend_fails(api_client, albert_settings, caplog):
+def test_delete_project_succeeds_when_backend_fails(
+    api_client, albert_settings, caplog, django_capture_on_commit_callbacks
+):
     """A backend failure must be logged but must not block the project delete."""
     project = ChatProjectFactory(collection_id="42")
     respx.delete(f"{albert_settings.ALBERT_API_URL}/v1/collections/42").mock(
@@ -131,20 +163,20 @@ def test_delete_project_succeeds_when_backend_fails(api_client, albert_settings,
     caplog.set_level(logging.ERROR, logger="chat.views")
 
     api_client.force_login(project.owner)
-    response = api_client.delete(f"/api/v1.0/projects/{project.pk}/")
+    with django_capture_on_commit_callbacks(execute=True):
+        response = api_client.delete(f"/api/v1.0/projects/{project.pk}/")
 
     assert response.status_code == status.HTTP_204_NO_CONTENT
     assert not ChatProject.objects.filter(id=project.pk).exists()
     assert any("Failed to delete RAG collection 42" in record.message for record in caplog.records)
 
 
-def test_delete_project_cleans_up_s3_blobs(api_client):
+def test_delete_project_cleans_up_s3_blobs(api_client, django_capture_on_commit_callbacks):
     """Deleting a project drops S3 blobs of project + child-conversation attachments.
 
     The bulk cleanup must collect both project-level attachments and
-    attachments owned by every child conversation, dedup shared keys
-    (markdown companions reuse the original's key), and run before the
-    DB cascade so the queries still resolve to live rows.
+    attachments owned by every child conversation and deduplicate historical
+    shared keys before the DB cascade. Storage is removed after DB deletion.
     """
     project = ChatProjectFactory()
     conversation = ChatConversationFactory(owner=project.owner, project=project)
@@ -170,7 +202,15 @@ def test_delete_project_cleans_up_s3_blobs(api_client):
     )
     api_client.force_login(project.owner)
 
-    with mock.patch("chat.views.helpers.default_storage.delete") as storage_delete:
+    def assert_project_deleted(_key):
+        assert not ChatProject.objects.filter(pk=project.pk).exists()
+
+    with (
+        mock.patch(
+            "chat.views.helpers.default_storage.delete", side_effect=assert_project_deleted
+        ) as storage_delete,
+        django_capture_on_commit_callbacks(execute=True),
+    ):
         response = api_client.delete(f"/api/v1.0/projects/{project.pk}/")
 
     assert response.status_code == status.HTTP_204_NO_CONTENT
@@ -179,7 +219,9 @@ def test_delete_project_cleans_up_s3_blobs(api_client):
     assert deleted_keys == {project_attachment.key, conv_attachment.key}
 
 
-def test_delete_project_tolerates_s3_failure(api_client, caplog):
+def test_delete_project_tolerates_s3_failure(
+    api_client, caplog, django_capture_on_commit_callbacks
+):
     """An S3 cleanup error is logged but never blocks the project delete."""
     project = ChatProjectFactory()
     ChatProjectAttachmentFactory(
@@ -191,9 +233,12 @@ def test_delete_project_tolerates_s3_failure(api_client, caplog):
     api_client.force_login(project.owner)
     caplog.set_level(logging.ERROR, logger="chat.views")
 
-    with mock.patch(
-        "chat.views.helpers.default_storage.delete",
-        side_effect=ClientError({"Error": {"Code": "InternalError"}}, "DeleteObject"),
+    with (
+        mock.patch(
+            "chat.views.helpers.default_storage.delete",
+            side_effect=ClientError({"Error": {"Code": "InternalError"}}, "DeleteObject"),
+        ),
+        django_capture_on_commit_callbacks(execute=True),
     ):
         response = api_client.delete(f"/api/v1.0/projects/{project.pk}/")
 

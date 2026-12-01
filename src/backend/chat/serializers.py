@@ -4,6 +4,7 @@ from typing import Optional
 from urllib.parse import quote
 
 from django.conf import settings
+from django.db import transaction
 from django.utils import timezone
 
 from chat import models
@@ -91,6 +92,21 @@ class ChatConversationSerializer(serializers.ModelSerializer):
         if project and project.owner != self.context["request"].user:
             raise serializers.ValidationError("The project must belong to the current user.")
         return project
+
+    def create(self, validated_data):
+        project = validated_data.get("project")
+        if project is None:
+            return super().create(validated_data)
+        with transaction.atomic():
+            if (
+                not models.ChatProject.objects.select_for_update()
+                .filter(pk=project.pk, owner=validated_data["owner"])
+                .exists()
+            ):
+                raise serializers.ValidationError(
+                    {"project": "The project is no longer available."}
+                )
+            return super().create(validated_data)
 
     def update(self, instance, validated_data):
         # Project is immutable after creation — no moving or detaching
