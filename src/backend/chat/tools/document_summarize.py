@@ -8,15 +8,16 @@ from django.core.files.storage import default_storage
 
 import semchunk
 from asgiref.sync import sync_to_async
-from pydantic_ai import RunContext
-from pydantic_ai.exceptions import ModelRetry
-from pydantic_ai.messages import ToolReturn
-
 from chat import models
 from chat.agents.summarize import SummarizationAgent
 from chat.constants import TEXT_MIME_PREFIX
 from chat.tools.exceptions import ModelCannotRetry
 from chat.tools.utils import last_model_retry_soft_fail, resolve_attachment_by_id
+from pydantic_ai import RunContext
+from pydantic_ai.exceptions import ModelRetry
+from pydantic_ai.messages import ToolReturn
+
+from core.file_upload.enums import AttachmentStatus
 
 logger = logging.getLogger(__name__)
 
@@ -248,7 +249,8 @@ async def document_summarize(
     """
     try:
         text_attachment_qs = ctx.deps.conversation.attachments.filter(
-            content_type__startswith=TEXT_MIME_PREFIX
+            content_type__startswith=TEXT_MIME_PREFIX,
+            upload_state=AttachmentStatus.READY,
         ).order_by("created_at", "id")
         text_attachment = await sync_to_async(list)(text_attachment_qs)
 
@@ -305,6 +307,7 @@ async def document_summarize_project(
         text_attachment_qs = models.ChatConversationAttachment.objects.filter(
             project_id=project_id,
             content_type__startswith=TEXT_MIME_PREFIX,
+            upload_state=AttachmentStatus.READY,
         ).order_by("created_at", "id")
         text_attachment = await sync_to_async(list)(text_attachment_qs)
 

@@ -7,11 +7,6 @@ from urllib.parse import urljoin
 import pytest
 import respx
 from asgiref.sync import sync_to_async
-from httpx import Response
-from pydantic_ai import Agent, RunContext
-from pydantic_ai.exceptions import ModelRetry
-from pydantic_ai.usage import RunUsage
-
 from chat.clients.schema import ContextDeps
 from chat.factories import (
     ChatConversationAttachmentFactory,
@@ -21,6 +16,12 @@ from chat.factories import (
     UserFactory,
 )
 from chat.tools.document_search_rag import add_document_rag_search_tool
+from httpx import Response
+from pydantic_ai import Agent, RunContext
+from pydantic_ai.exceptions import ModelRetry
+from pydantic_ai.usage import RunUsage
+
+from core.file_upload.enums import AttachmentStatus
 
 # transaction=True is required so writes done via sync_to_async (which run on
 # threadpool connections distinct from the test's wrapping transaction) commit
@@ -76,6 +77,7 @@ def _make_conversation_and_attachments():
         uploaded_by=user,
         file_name="other.md",
         content_type="text/markdown",
+        upload_state=AttachmentStatus.READY,
         conversion_from=None,
     )
     target = ChatConversationAttachmentFactory(
@@ -83,6 +85,7 @@ def _make_conversation_and_attachments():
         uploaded_by=user,
         file_name="report.pdf.md",
         content_type="text/markdown",
+        upload_state=AttachmentStatus.READY,
         conversion_from="123/attachments/report.pdf",
     )
     return user, conversation, other, target
@@ -361,6 +364,7 @@ def _make_indexed_attachment(rag_document_id="987"):
         uploaded_by=user,
         file_name="report.pdf.md",
         content_type="text/markdown",
+        upload_state=AttachmentStatus.READY,
         conversion_from="123/attachments/report.pdf",
         rag_document_id=rag_document_id,
     )
@@ -398,6 +402,7 @@ def _make_project_with_indexed_attachment(rag_document_id="555"):
         uploaded_by=user,
         file_name="brief.pdf.md",
         content_type="text/markdown",
+        upload_state=AttachmentStatus.READY,
         conversion_from=f"{project.pk}/attachments/brief.pdf",
         rag_document_id=rag_document_id,
     )
@@ -423,7 +428,75 @@ async def test_document_id_resolves_against_project_attachments(albert_settings)
 
     payload = json.loads(route.calls[0].request.content)
     assert payload["document_ids"] == [555]
-    assert sorted(payload["collection_ids"]) == [11, 22]
+    assert payload["collection_ids"] == [22]
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_project_converted_document_uses_the_original_id_in_its_own_collection(
+    albert_settings,
+):
+    user, conversation, converted = await _make_project_with_indexed_attachment(
+        rag_document_id=None
+    )
+    await sync_to_async(ChatProjectAttachmentFactory)(
+        project_id=converted.project_id,
+        key=converted.conversion_from,
+        uploaded_by=user,
+        file_name="brief.pdf",
+        content_type="application/pdf",
+        upload_state=AttachmentStatus.READY,
+        rag_document_id="555",
+    )
+    route = respx.post(_search_url(albert_settings)).mock(
+        return_value=Response(200, json=_albert_response(data=[_albert_chunk()]))
+    )
+
+    await _tool_function()(
+        _run_context(conversation, user), query="q", document_id=str(converted.id)
+    )
+
+    payload = json.loads(route.calls[0].request.content)
+    assert payload["document_ids"] == [555]
+    assert payload["collection_ids"] == [22]
+    assert "metadata_filters" not in payload
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_legacy_conversation_companion_uses_original_id_with_shared_key(albert_settings):
+    user = await sync_to_async(UserFactory)()
+    conversation = await sync_to_async(ChatConversationFactory)(owner=user, collection_id="11")
+    key = f"{conversation.pk}/attachments/report.pdf"
+    await sync_to_async(ChatConversationAttachmentFactory)(
+        id=uuid.UUID(int=2),
+        conversation=conversation,
+        uploaded_by=user,
+        key=key,
+        file_name="report.pdf",
+        content_type="application/pdf",
+        upload_state=AttachmentStatus.READY,
+        rag_document_id="555",
+    )
+    converted = await sync_to_async(ChatConversationAttachmentFactory)(
+        id=uuid.UUID(int=1),
+        conversation=conversation,
+        uploaded_by=user,
+        key=key,
+        file_name="report.pdf.md",
+        content_type="text/markdown",
+        upload_state=AttachmentStatus.READY,
+        conversion_from=key,
+    )
+    route = respx.post(_search_url(albert_settings)).mock(
+        return_value=Response(200, json=_albert_response(data=[_albert_chunk()]))
+    )
+
+    await _tool_function()(
+        _run_context(conversation, user), query="q", document_id=str(converted.id)
+    )
+
+    assert json.loads(route.calls[0].request.content)["document_ids"] == [555]
 
 
 @pytest.mark.asyncio
@@ -435,6 +508,7 @@ async def test_document_id_does_not_resolve_other_project_attachment(albert_sett
         uploaded_by=user,
         file_name="leak.pdf.md",
         content_type="text/markdown",
+        upload_state=AttachmentStatus.READY,
         conversion_from="x/attachments/leak.pdf",
         rag_document_id="999",
     )

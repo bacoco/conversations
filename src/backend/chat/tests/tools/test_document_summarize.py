@@ -16,11 +16,6 @@ from django.core.files.storage import default_storage
 
 import pytest
 from asgiref.sync import sync_to_async
-from pydantic_ai import ModelResponse, RunContext, TextPart
-from pydantic_ai.exceptions import ModelRetry
-from pydantic_ai.models.function import FunctionModel
-from pydantic_ai.usage import RunUsage
-
 from chat.agents.summarize import SummarizationAgent
 from chat.clients.schema import ContextDeps
 from chat.factories import (
@@ -36,6 +31,12 @@ from chat.tools.document_summarize import (
     document_summarize_project,
     summarize_chunk,
 )
+from pydantic_ai import ModelResponse, RunContext, TextPart
+from pydantic_ai.exceptions import ModelRetry
+from pydantic_ai.models.function import FunctionModel
+from pydantic_ai.usage import RunUsage
+
+from core.file_upload.enums import AttachmentStatus
 
 # transaction=True is required so writes done via sync_to_async (which run on
 # threadpool connections distinct from the test's wrapping transaction) commit
@@ -95,6 +96,7 @@ def _setup_conversation(attachment_specs):
             uploaded_by=user,
             file_name=spec["file_name"],
             content_type="text/plain",
+            upload_state=spec.get("upload_state", AttachmentStatus.READY),
         )
         if spec.get("write", True):
             default_storage.save(attachment.key, ContentFile(spec["content"].encode("utf-8")))
@@ -194,6 +196,11 @@ async def test_document_summarize_multiple_documents(mock_summarization_agent):
         [
             {"file_name": "doc1.txt", "content": "alpha " * 50},
             {"file_name": "doc2.txt", "content": "beta " * 50},
+            {
+                "file_name": "pending.txt",
+                "content": "pending",
+                "upload_state": AttachmentStatus.PENDING,
+            },
         ]
     )
 
@@ -412,6 +419,7 @@ def _setup_project_conversation(*, project_specs=None, conversation_specs=None):
             uploaded_by=user,
             file_name=spec["file_name"],
             content_type="text/plain",
+            upload_state=spec.get("upload_state", AttachmentStatus.READY),
         )
         if spec.get("write", True):
             default_storage.save(attachment.key, ContentFile(spec["content"].encode("utf-8")))
@@ -424,6 +432,7 @@ def _setup_project_conversation(*, project_specs=None, conversation_specs=None):
             uploaded_by=user,
             file_name=spec["file_name"],
             content_type="text/plain",
+            upload_state=spec.get("upload_state", AttachmentStatus.READY),
         )
         if spec.get("write", True):
             default_storage.save(attachment.key, ContentFile(spec["content"].encode("utf-8")))
@@ -469,6 +478,11 @@ async def test_summarize_project_summarizes_all_project_files(mock_summarization
         project_specs=[
             {"file_name": "brief.txt", "content": "alpha " * 30},
             {"file_name": "handbook.txt", "content": "beta " * 30},
+            {
+                "file_name": "pending.txt",
+                "content": "pending",
+                "upload_state": AttachmentStatus.ANALYZING,
+            },
         ],
     )
 

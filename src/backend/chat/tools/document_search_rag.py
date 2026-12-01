@@ -1,12 +1,8 @@
 """Tool to perform a document search using Albert RAG API."""
 
 from django.conf import settings
+from django.db.models import Q
 from django.utils.module_loading import import_string
-
-from asgiref.sync import sync_to_async
-from pydantic_ai import Agent, RunContext, RunUsage
-from pydantic_ai.exceptions import ModelRetry
-from pydantic_ai.messages import ToolReturn
 
 from chat.constants import TEXT_MIME_PREFIX
 from chat.tools.descriptions import (
@@ -14,6 +10,11 @@ from chat.tools.descriptions import (
     DOCUMENT_SEARCH_RAG_TOOL_DESCRIPTION,
 )
 from chat.tools.utils import resolve_attachment_by_id
+from pydantic_ai import Agent, RunContext, RunUsage
+from pydantic_ai.exceptions import ModelRetry
+from pydantic_ai.messages import ToolReturn
+
+from core.file_upload.enums import AttachmentStatus
 
 
 def add_document_rag_search_tool(agent: Agent) -> None:
@@ -52,42 +53,62 @@ def add_document_rag_search_tool(agent: Agent) -> None:
 
         conversation = ctx.deps.conversation
         project = getattr(conversation, "project", None)
+        collection_id = conversation.collection_id
         read_only_collection_id = (
             [project.collection_id] if project and project.collection_id else None
         )
+        document_name = None
+        rag_document_id = None
+        if document_id is not None:
+            scopes = (conversation, project) if project is not None else (conversation,)
+            attachments = [
+                attachment
+                for scope in scopes
+                async for attachment in scope.attachments.filter(
+                    content_type__startswith=TEXT_MIME_PREFIX,
+                    upload_state=AttachmentStatus.READY,
+                )
+            ]
+            selected = resolve_attachment_by_id(attachments, document_id)
+            scope = project if selected.project_id else conversation
+            collection_id = scope.collection_id
+            read_only_collection_id = None
+            if not collection_id:
+                raise ModelRetry("The requested document is not indexed.")
+
+            ready_attachments = scope.attachments.filter(upload_state=AttachmentStatus.READY)
+            document_name = selected.file_name
+            rag_document_id = selected.rag_document_id
+            if selected.conversion_from:
+                document_name = document_name.removesuffix(".md")
+                if not rag_document_id:
+                    original = ready_attachments.filter(
+                        Q(conversion_from__isnull=True) | Q(conversion_from=""),
+                        key=selected.conversion_from,
+                        rag_document_id__isnull=False,
+                    ).exclude(rag_document_id="")
+                    rag_document_id = await original.values_list(
+                        "rag_document_id", flat=True
+                    ).afirst()
+
+            if not rag_document_id:
+                # Older indexes only have names. Keep this fallback within the
+                # selected collection and only when its name identifies one file.
+                same_name = Q(file_name=document_name) | (
+                    Q(file_name=f"{document_name}.md", conversion_from__isnull=False)
+                    & ~Q(conversion_from="")
+                )
+                if (
+                    await ready_attachments.filter(same_name)
+                    .exclude(Q(pk=selected.pk) | Q(key=selected.conversion_from))
+                    .aexists()
+                ):
+                    raise ModelRetry("The requested document cannot be distinguished by name.")
+
         document_store = document_store_backend(
-            conversation.collection_id,
+            collection_id,
             read_only_collection_id=read_only_collection_id,
         )
-
-        document_name: str | None = None
-        rag_document_id: str | None = None
-        if document_id is not None:
-            conv_attachments = await sync_to_async(list)(
-                conversation.attachments.filter(content_type__startswith=TEXT_MIME_PREFIX).order_by(
-                    "created_at", "id"
-                )
-            )
-            project_attachments: list = []
-            if project is not None:
-                project_attachments = await sync_to_async(list)(
-                    project.attachments.filter(content_type__startswith=TEXT_MIME_PREFIX).order_by(
-                        "created_at", "id"
-                    )
-                )
-            selected_attachment = resolve_attachment_by_id(
-                conv_attachments + project_attachments, document_id
-            )
-
-            # Converted attachments are stored as markdown blobs (e.g. "report.pdf.md")
-            # while RAG metadata keeps the original file name (e.g. "report.pdf").
-            if getattr(selected_attachment, "conversion_from", None):
-                document_name = selected_attachment.file_name.removesuffix(".md")
-            else:
-                document_name = selected_attachment.file_name
-
-            # Albert prefers `document_id` over `document_name` when both are sent.
-            rag_document_id = selected_attachment.rag_document_id
 
         rag_results = await document_store.asearch(
             query,
