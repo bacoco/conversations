@@ -1,0 +1,325 @@
+{
+  "version": "1.0",
+  "category": "asset-fusion",
+  "category_fit": {
+    "status": "custom-gap",
+    "nearest_standard_category": "asset-fusion",
+    "note": "Aucune catégorie motion-graphics standard ne couvre une performance de personnage sans texte ni données. asset-fusion sert uniquement d'enveloppe IR pour des images fournies par l'utilisateur ; il n'y a ni graphique, ni annotation, ni connecteur."
+  },
+  "duration_s": 3,
+  "fps": 60,
+  "canvas": {
+    "w": 512,
+    "h": 512,
+    "aspect": "1:1"
+  },
+  "display_viewport": {
+    "shape": "circle",
+    "width_px": 72,
+    "height_px": 72,
+    "overflow": "hidden",
+    "fixed": true,
+    "rule": "Le cercle reste strictement à 72 x 72 px. Aucun scale, zoom ou redimensionnement du conteneur ; seule la vidéo 512 x 512 change à l'intérieur."
+  },
+  "style": "Court plan cinématographique muet, continu et lisible à très petite taille. Nestor avance réellement par une progression de poses interpolées ; aucun diaporama, aucun fondu entre images et aucun agrandissement CSS de l'image initiale.",
+  "palette": "derive-from-asset",
+  "font": "Inter",
+  "beats": [
+    0,
+    0.35,
+    2.75,
+    3.15,
+    3.55,
+    4,
+    4.18,
+    4.5,
+    5
+  ],
+  "beats_unit": "seconds",
+  "export": "mp4",
+  "audio": {
+    "enabled": false,
+    "tracks": 0
+  },
+  "asset_needs": [],
+  "catalog_resolution": {
+    "query": "character walks toward camera until eye fills frame then blinks",
+    "status": "catalog-query-timed-out",
+    "partial_catalog_snapshot_match": null,
+    "block": null,
+    "decision": "Traitement personnalisé à partir des poses locales fournies. Aucun bloc de catalogue ne doit être prétendu comme correspondant tant qu'une recherche en ligne réussie ne le confirme pas."
+  },
+  "customize": {
+    "layout": "single fixed circular peephole",
+    "dominant_motion": "physical forward progression through interpolated character poses",
+    "forbid": [
+      "container scaling",
+      "single-image zoom",
+      "cross-dissolve slideshow",
+      "CSS keyframe substitution for the film",
+      "loop",
+      "autoplay",
+      "automatic replay"
+    ],
+    "implementation_gap": "Hand-author the deterministic pose interpolation because the installed motion-graphics categories and catalog snapshot contain no character-performance block."
+  },
+  "content": {
+    "data_type": "none-custom-character-performance",
+    "asset": "assets/nestor-source.webp",
+    "affordance": "La succession des silhouettes et cadrages de Nestor fournit la trajectoire physique vers la caméra ; les états d'œil fournissent le regard et le clignement final.",
+    "element_positions": {
+      "center": [
+        0.5,
+        0.5
+      ],
+      "extent": [
+        0,
+        0,
+        1,
+        1
+      ],
+      "safe": [
+        "circular crop centered on the active eye",
+        "keep the pupil inside the central 60 percent during gaze beats"
+      ],
+      "avoid": [
+        "important facial features in the four cropped corners",
+        "edge shimmer from changing source scale",
+        "any visible rectangular video boundary"
+      ]
+    },
+    "derived_palette": [
+      "#E98A3A",
+      "#F5D2B8",
+      "#33231F",
+      "#111111",
+      "#F7F2EC"
+    ],
+    "connectors": [],
+    "shot_brief": "Au clic, le spectateur voit Nestor à sa taille habituelle dans le judas fixe. Après une courte pose de lecture, il avance vers la caméra par un mouvement corporel continu jusqu'à ce que son œil remplisse le cercle. La pupille regarde doucement d'un côté puis de l'autre, la paupière se ferme, puis une coupe franche sur l'image initiale donne l'impression de la réouverture. Le plan s'arrête sur cette image et ne repart qu'après un nouveau clic.",
+    "source_frames": [
+      {
+        "id": "start",
+        "path": "assets/frames/00-start.png",
+        "source": "assets/nestor-source.webp",
+        "role": "Nestor à la taille habituelle ; poster initial et image finale"
+      },
+      {
+        "id": "step-1",
+        "path": "assets/frames/01-step.png",
+        "source": "assets/nestor-approach-sheet.png",
+        "role": "premier pas en avant"
+      },
+      {
+        "id": "step-2",
+        "path": "assets/frames/02-step.png",
+        "source": "assets/nestor-approach-sheet.png",
+        "role": "transfert de poids et second pas"
+      },
+      {
+        "id": "reach",
+        "path": "assets/frames/03-reach.png",
+        "source": "assets/nestor-approach-sheet.png",
+        "role": "approche du visage"
+      },
+      {
+        "id": "face",
+        "path": "assets/frames/04-face.png",
+        "source": "assets/nestor-approach-sheet.png",
+        "role": "visage proche, continuité de l'avancée"
+      },
+      {
+        "id": "eye-near",
+        "path": "assets/frames/05-eye-near.png",
+        "source": "assets/nestor-approach-sheet.png",
+        "role": "œil presque aligné avec le judas"
+      },
+      {
+        "id": "eye",
+        "path": "assets/frames/06-eye.png",
+        "source": "assets/nestor-approach-sheet.png",
+        "role": "œil plein cadre dans le cercle"
+      },
+      {
+        "id": "look-left",
+        "path": "assets/frames/07-look-left.png",
+        "source": "assets/nestor-eye-sheet.png",
+        "role": "regard léger à gauche"
+      },
+      {
+        "id": "look-right",
+        "path": "assets/frames/08-look-right.png",
+        "source": "assets/nestor-eye-sheet.png",
+        "role": "regard léger à droite"
+      },
+      {
+        "id": "half-close",
+        "path": "assets/frames/09-half-close.png",
+        "source": "assets/nestor-eye-sheet.png",
+        "role": "paupière à demi fermée"
+      },
+      {
+        "id": "closed",
+        "path": "assets/frames/10-closed.png",
+        "source": "assets/nestor-eye-sheet.png",
+        "role": "œil complètement fermé avant la coupe"
+      }
+    ],
+    "timeline": [
+      {
+        "start_s": 0,
+        "end_s": 0.35,
+        "from": "start",
+        "to": "start",
+        "action": "initial readability hold"
+      },
+      {
+        "start_s": 0.35,
+        "end_s": 0.75,
+        "from": "start",
+        "to": "step-1",
+        "action": "first physical advance"
+      },
+      {
+        "start_s": 0.75,
+        "end_s": 1.15,
+        "from": "step-1",
+        "to": "step-2",
+        "action": "continuous weight transfer"
+      },
+      {
+        "start_s": 1.15,
+        "end_s": 1.55,
+        "from": "step-2",
+        "to": "reach",
+        "action": "advance toward peephole"
+      },
+      {
+        "start_s": 1.55,
+        "end_s": 1.95,
+        "from": "reach",
+        "to": "face",
+        "action": "face enters close range"
+      },
+      {
+        "start_s": 1.95,
+        "end_s": 2.35,
+        "from": "face",
+        "to": "eye-near",
+        "action": "eye aligns with peephole"
+      },
+      {
+        "start_s": 2.35,
+        "end_s": 2.75,
+        "from": "eye-near",
+        "to": "eye",
+        "action": "eye fills circular view"
+      },
+      {
+        "start_s": 2.75,
+        "end_s": 3.15,
+        "from": "eye",
+        "to": "eye",
+        "action": "eye settles without camera movement"
+      },
+      {
+        "start_s": 3.15,
+        "end_s": 3.55,
+        "from": "eye",
+        "to": "look-left",
+        "action": "small pupil move left"
+      },
+      {
+        "start_s": 3.55,
+        "end_s": 4,
+        "from": "look-left",
+        "to": "look-right",
+        "action": "small pupil move right"
+      },
+      {
+        "start_s": 4,
+        "end_s": 4.18,
+        "from": "look-right",
+        "to": "half-close",
+        "action": "blink begins"
+      },
+      {
+        "start_s": 4.18,
+        "end_s": 4.32,
+        "from": "half-close",
+        "to": "closed",
+        "action": "eyelid closes fully"
+      },
+      {
+        "start_s": 4.32,
+        "end_s": 4.5,
+        "from": "closed",
+        "to": "closed",
+        "action": "closed-eye hold masks the reset"
+      },
+      {
+        "start_s": 4.5,
+        "end_s": 5,
+        "from": "start",
+        "to": "start",
+        "action": "hard cut to initial Nestor and final hold",
+        "transition": "cut",
+        "interpolate_from_previous": false
+      }
+    ],
+    "interpolation": {
+      "output_fps": 60,
+      "method": "bidirectional motion-compensated optical flow",
+      "ffmpeg_reference": "minterpolate=fps=60:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1",
+      "apply_between": [
+        "start->step-1",
+        "step-1->step-2",
+        "step-2->reach",
+        "reach->face",
+        "face->eye-near",
+        "eye-near->eye",
+        "eye->look-left",
+        "look-left->look-right",
+        "look-right->half-close",
+        "half-close->closed"
+      ],
+      "do_not_apply_between": [
+        "closed->start"
+      ],
+      "quality_rule": "Chaque segment doit produire des images réellement intermédiaires à 60 i/s. Si le flot optique crée un dédoublement du museau, de la paupière ou de la pupille, réduire localement la fenêtre d'interpolation et privilégier le mouvement de la pose suivante ; ne jamais remplacer par un fondu."
+    },
+    "playback": {
+      "trigger": "click",
+      "autoplay": false,
+      "loop": false,
+      "plays_per_click": 1,
+      "clicks_while_playing": "ignore",
+      "on_ended": "pause on the first frame of the trimmed film at time 0",
+      "replay": "requires a new click"
+    },
+    "compression": {
+      "container": "mp4",
+      "video_codec": "h264",
+      "pixel_format": "yuv420p",
+      "audio": "none",
+      "fast_start": true,
+      "target_size_bytes": {
+        "preferred_min": 400000,
+        "preferred_max": 1000000,
+        "hard_max": 1500000
+      },
+      "quality_priority": "Preserve the eye, pupil and eyelid edges first. Accept a larger file up to the hard ceiling before allowing visible stepping or smearing.",
+      "reference_render": {
+        "path": "renders/nestor-peephole.mp4",
+        "duration_s": 3,
+        "width": 512,
+        "height": 512,
+        "fps": 60,
+        "frames": 180,
+        "size_bytes": 513001,
+        "size_mib": 0.489,
+        "bit_rate_bps": 1368002
+      }
+    }
+  }
+}

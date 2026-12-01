@@ -19,7 +19,7 @@ export const COACH_COMPLETIONS_URL =
   env.VITE_PROMPT_COACH_URL ?? '/albert/v1/chat/completions';
 export const PROMPT_TOOLKIT_ENABLED = COACH_COMPLETIONS_URL !== '';
 export const COACH_MODEL =
-  env.VITE_PROMPT_COACH_MODEL || 'mistral-small-3-2-24b-instruct-2506';
+  env.VITE_PROMPT_COACH_MODEL || 'openweight-medium';
 
 export const COMPETENCIES = [
   'task',

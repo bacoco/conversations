@@ -1,0 +1,20 @@
+ffconcat version 1.0
+file 'frames/06-eye.png'
+duration 0.15
+file 'frames/06-eye.png'
+duration 0.10
+file 'frames/07-look-left.png'
+duration 0.18
+file 'frames/07-look-left.png'
+duration 0.10
+file 'frames/08-look-right.png'
+duration 0.18
+file 'frames/08-look-right.png'
+duration 0.10
+file 'frames/09-half-close.png'
+duration 0.10
+file 'frames/10-closed.png'
+duration 0.15
+file 'frames/10-closed.png'
+duration 0.08
+file 'frames/10-closed.png'

@@ -18,7 +18,7 @@ export const getAuthUrl = () => {
 };
 
 export const setAuthUrl = () => {
-  // The router adds its base path itself (e.g. /notaires/).
+  // The router adds its base path itself (e.g. /nestor-chat/).
   const base = import.meta.env.BASE_URL.replace(/\/$/, '');
   const path = window.location.pathname.slice(base.length) || '/';
   if (path !== '/') {

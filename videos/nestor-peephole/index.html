@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="fr" data-resolution="square">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=512, height=512">
+    <title>Nestor — judas</title>
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/gsap.min.js"></script>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        width: 512px;
+        height: 512px;
+        margin: 0;
+        overflow: hidden;
+        background: #111111;
+      }
+
+      #stage {
+        position: relative;
+        width: 512px;
+        height: 512px;
+        overflow: hidden;
+        background: #111111;
+      }
+
+      #nestor-peephole-film {
+        position: absolute;
+        inset: 0;
+        display: block;
+        width: 100%;
+        height: 100%;
+      }
+    </style>
+  </head>
+  <body>
+    <div data-hf-id="hf-fxnc" id="stage" data-composition-id="nestor-peephole" data-start="0" data-duration="3" data-fps="60" data-width="512" data-height="512">
+      <video data-hf-id="hf-xjmk" id="nestor-peephole-film" class="clip" src="renders/nestor-peephole.mp4" playsinline muted preload="auto" data-start="0" data-duration="3" data-track-index="0"></video>
+    </div>
+
+    <script>
+      const tl = gsap.timeline({ paused: true });
+      window.__timelines["nestor-peephole"] = tl;
+      tl.seek(0);
+    </script>
+  </body>
+</html>

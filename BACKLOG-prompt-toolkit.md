@@ -31,8 +31,27 @@ Principe : budget d'interruption (au plus une intervention spontanée par séanc
 Hors cadre (touchent le chatbot officiel ou demandent un serveur) : voyant sur la zone de message, boutons sous
 les réponses, vérification des réponses, mode atelier multi-postes, tableau de bord d'équipe.
 
+## Corrections à faire (revue de code du 2026-10-10)
+Liste de travail cochable : `docs/corrections-panneau-nestor.md` (P1 bugs/sécurité, P2, P3, hygiène de branche).
+Analyse complète : `docs/audit-ux-panneau-nestor.md` section O.
+
 ## En attente d'une décision de Loic
 - Livraison à La Suite : pas de PR tant que Loic ne le demande pas.
+- Identifiant de sauvegarde (idée de Loic, 2026-10-12) : un code unique que l'agent garde pour retrouver
+  ses favoris, sa progression et ses retours (pouces) sur un autre poste, sans jamais pouvoir être identifié,
+  sans sauvegarder les discussions ; les retours servent à proposer des exemples de son métier.
+  Analyse : `docs/analyse-identifiant-sauvegarde-nestor.md`. Constats : les pouces ne sont gardés nulle part
+  aujourd'hui (événement sans écouteur) ; un extrait de 80 caractères de chaque demande est stocké sans être
+  affiché ; le stockage n'est pas séparé par compte (O.7.10, bloquant sur poste partagé).
+  Recommandation par étapes : (0) séparer le stockage par compte, supprimer l'extrait de demande, versionner
+  les magasins, garder les pouces sur les exemples (2-3 j) ; (1) reprise sans serveur, lien envoyé par
+  courriel ou fichier, puis exemples classés selon ses pouces (3-4 j + 2 j) ; (2) code de reprise avec
+  serveur chiffré, seulement si un pilote le justifie (8-12 j + DPO) ; (3) amélioration collective des
+  exemples, à part (3-5 j + DPO). Code long (128 bits), jamais tapé : copier, télécharger.
+  À trancher : anonymat ou rattachement au compte ; reprise ponctuelle ou synchronisation ; « Mes prompts »
+  et « Mon style » inclus ou non ; pouces de tous pour améliorer les exemples (case décochée ?) ;
+  responsable du traitement, DPO, durée de conservation. Phrases à corriger : « jamais identifié » (journaux
+  serveur) et « discussions jamais sauvegardées » (l'Assistant garde ses conversations ; Nestor, lui, non).
 
 ## Limites connues
 - Traductions françaises saisies à la main dans translations.json : à verser dans Crowdin
