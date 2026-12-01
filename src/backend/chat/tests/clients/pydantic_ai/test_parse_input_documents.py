@@ -1,7 +1,10 @@
 """Unit tests for AIAgentService._parse_input_documents."""
 # pylint: disable=protected-access
 
+from io import BytesIO
 from unittest.mock import MagicMock, patch
+
+from django.core.files.storage import default_storage
 
 import pytest
 from asgiref.sync import sync_to_async
@@ -188,3 +191,39 @@ async def test_ready_attachment_is_only_queued_once_when_used_again():
         await service._parse_input_documents([document])
         await service._parse_input_documents([document])
     task.delay.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_parsing_preserves_the_original_and_stores_a_separate_markdown_companion():
+    conversation = await sync_to_async(ChatConversationFactory)(collection_id="col-1")
+    service = AIAgentService(conversation, user=conversation.owner)
+    attachment = await sync_to_async(ChatConversationAttachmentFactory)(
+        conversation=conversation,
+        uploaded_by=conversation.owner,
+        file_name="fixture.pdf",
+        content_type="application/pdf",
+        upload_state=AttachmentStatus.READY,
+    )
+    original = b"%PDF-1.7 synthetic original bytes"
+    await sync_to_async(default_storage.save)(attachment.key, BytesIO(original))
+    document = DocumentUrl(
+        url=f"{DOCUMENT_URL_PREFIX}{attachment.key}", media_type="application/pdf"
+    )
+    with (
+        patch("chat.clients.pydantic_ai.document_store_backend", _mock_backend_class()),
+        patch(
+            "chat.clients.pydantic_ai.parse_and_store_conversation_document_task",
+            _mock_parse_task("doc-42"),
+        ),
+    ):
+        await service._parse_input_documents([document])
+
+    companion = await conversation.attachments.aget(conversion_from=attachment.key)
+    assert companion.key != attachment.key
+
+    def read(key):
+        with default_storage.open(key, "rb") as stored:
+            return stored.read()
+
+    assert await sync_to_async(read)(attachment.key) == original
+    assert await sync_to_async(read)(companion.key) == b"parsed content"
