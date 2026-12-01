@@ -11,6 +11,7 @@ import 'katex/dist/katex.min.css'; // `rehype-katex` does not import the CSS for
 import React, {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -121,7 +122,7 @@ export const Chat = ({
   const { data: llmConfig } = useLLMConfiguration();
   const [selectedModel, setSelectedModel] = useState<LLMModel | null>(null);
 
-  const [conversationId, setConversationId] = useState(initialConversationId);
+  const conversationId = initialConversationId;
   const apiUrl = conversationId
     ? `chats/${conversationId}/conversation/`
     : 'chats/conversation/';
@@ -213,11 +214,6 @@ export const Chat = ({
   const [imagesSkipped, setImagesSkipped] = useState<boolean>(false);
   const [imagesBannerDismissed, setImagesBannerDismissed] =
     useState<boolean>(false);
-  const [pendingFirstMessage, setPendingFirstMessage] = useState<{
-    input: string;
-    attachments?: Attachment[];
-    forceWebSearch?: boolean;
-  } | null>(null);
   const [shouldAutoSubmit, setShouldAutoSubmit] = useState(false);
   const [shouldRetry, setShouldRetry] = useState(false);
   const retryOriginalInputRef = useRef<string>('');
@@ -232,6 +228,8 @@ export const Chat = ({
   // switch (A -> B) can be told apart from the other reasons the effect below
   // re-runs.
   const loadedConversationIdRef = useRef(initialConversationId);
+  const activeConversationIdRef = useRef<string | undefined | null>(null);
+  const conversationProjectIdRef = useRef<string | null>(null);
   const lastSubmissionRef = useRef<{
     input: string;
     files: FileList | null;
@@ -247,7 +245,7 @@ export const Chat = ({
   // status stays `ready`, so the composer still accepts Enter.
   const submitLockRef = useRef(false);
 
-  const { mutate: createChatConversation } = useCreateChatConversation();
+  const { mutateAsync: createChatConversation } = useCreateChatConversation();
   const queryClient = useQueryClient();
   const [isReadingInstructions, setIsReadingInstructions] = useState(false);
   const readingInstructionsStartRef = useRef<number>(0);
@@ -257,6 +255,8 @@ export const Chat = ({
   const {
     input: pendingInput,
     files: pendingFiles,
+    targetConversationId,
+    autoSubmit: pendingAutoSubmit,
     projectId: pendingProjectId,
     hasProjectInstructions,
     setPendingChat,
@@ -264,6 +264,9 @@ export const Chat = ({
     setHasProjectInstructions,
     clearPendingInput,
   } = usePendingChatStore();
+  const pendingForThisRoute = targetConversationId === (conversationId || null);
+  const pendingSubmission =
+    pendingForThisRoute && Boolean(pendingInput.trim() || pendingFiles?.length);
 
   // Surface a notice while the active project still has files being indexed:
   // their content isn't searchable yet, so a message sent now gets an answer
@@ -323,17 +326,21 @@ export const Chat = ({
   // The conversation was deleted elsewhere (another tab, another device):
   // go back to a new conversation instead of failing on every message. A
   // message the user was sending goes into that new conversation.
-  const leaveDeletedConversation = (pending?: {
-    input: string;
-    files: FileList | null;
-  }) => {
+  const leaveDeletedConversation = (
+    pending?: { input: string; files: FileList | null },
+    autoSubmit = true,
+  ) => {
     if (pending && (pending.input.trim() || pending.files?.length)) {
-      setPendingChat(pending.input, pending.files);
+      const projectId = conversationProjectIdRef.current;
+      setProjectId(projectId);
+      setPendingChat(pending.input, pending.files, { autoSubmit });
       showToast(
         'info',
-        t(
-          'This conversation was deleted: your message is sent in a new conversation.',
-        ),
+        projectId || !autoSubmit
+          ? t('This conversation was deleted. Your draft was recovered.')
+          : t(
+              'This conversation was deleted: your message is sent in a new conversation.',
+            ),
         undefined,
         6000,
       );
@@ -345,13 +352,16 @@ export const Chat = ({
         6000,
       );
     }
+    activeConversationIdRef.current = null;
     void navigate('/');
   };
 
   // Handle errors from the chat API
   const onErrorChat = (error: Error) => {
     if (error.message === CONVERSATION_NOT_FOUND) {
-      leaveDeletedConversation(lastSubmissionRef.current ?? undefined);
+      if (activeConversationIdRef.current === conversationId) {
+        leaveDeletedConversation(lastSubmissionRef.current ?? undefined);
+      }
       return;
     }
 
@@ -374,6 +384,8 @@ export const Chat = ({
 
   // The input lives here now: v5's useChat no longer owns it.
   const [input, setInput] = useState('');
+  const composerDraftRef = useRef({ input, files });
+  composerDraftRef.current = { input, files };
   const handleInputChange = useCallback(
     (event: ChangeEvent<HTMLTextAreaElement | HTMLInputElement>) =>
       setInput(event.target.value),
@@ -862,38 +874,35 @@ export const Chat = ({
     }
   }, [messages]);
 
-  // Synchronize conversationId state with prop when it changes (e.g., after navigation)
-  useEffect(() => {
-    setConversationId(initialConversationId);
-    // Reset input when conversation changes
-    if (initialConversationId !== conversationId) {
+  useLayoutEffect(() => {
+    activeConversationIdRef.current = conversationId;
+    if (loadedConversationIdRef.current !== conversationId) {
+      lastSubmissionRef.current = null;
+      conversationProjectIdRef.current = null;
+      setConversationProjectId(null);
       setInput('');
-      setHasInitialized(false); // Réinitialiser pour permettre le scroll au prochain chargement
+      setFiles(null);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      setHasInitialized(false);
     }
-  }, [initialConversationId, conversationId]);
+    return () => {
+      activeConversationIdRef.current = null;
+    };
+  }, [conversationId]);
 
-  // On mount, if there is pending input/files, initialize state and set flag
+  // Consume the carried draft only on the route it was sent to.
   useEffect(() => {
-    if (
-      (pendingInput && pendingInput.trim()) ||
-      (pendingFiles && pendingFiles.length > 0)
-    ) {
-      if (hasProjectInstructions) {
-        readingInstructionsStartRef.current = Date.now();
-        setIsReadingInstructions(true);
-      }
-      if (pendingInput) {
-        setInput(pendingInput);
-      }
-      if (pendingFiles) {
-        setFiles(pendingFiles);
-      }
-      setShouldAutoSubmit(true);
+    if (!pendingSubmission) return;
+    if (hasProjectInstructions) {
+      readingInstructionsStartRef.current = Date.now();
+      setIsReadingInstructions(true);
     }
-    // Clear input/files but keep projectId alive until conversation is created
+    setInput(pendingInput);
+    setFiles(pendingFiles);
+    setShouldAutoSubmit(pendingAutoSubmit);
     clearPendingInput();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [conversationId]);
 
   // When shouldAutoSubmit is set, and input/files are ready, submit
   useEffect(() => {
@@ -940,7 +949,7 @@ export const Chat = ({
     // the reset while a pending first message is creating this conversation: the
     // fetch is skipped in that window, so onSuccess is the only setter and the
     // reset would wipe the project it just assigned.
-    if (!(initialConversationId && pendingInput)) {
+    if (!(initialConversationId && pendingSubmission)) {
       setConversationProjectId(null);
     }
     let dismissedFromStorage = false;
@@ -957,7 +966,7 @@ export const Chat = ({
     setImagesBannerDismissed(dismissedFromStorage);
     let ignore = false;
     async function fetchInitialMessages() {
-      if (initialConversationId && !pendingInput) {
+      if (initialConversationId && !pendingSubmission) {
         try {
           const conversation = await getConversation({
             id: initialConversationId,
@@ -977,7 +986,8 @@ export const Chat = ({
               setMessages(conversation.messages);
             }
             setImagesSkipped(conversation.images_skipped ?? false);
-            setConversationProjectId(conversation.project?.id ?? null);
+            conversationProjectIdRef.current = conversation.project?.id ?? null;
+            setConversationProjectId(conversationProjectIdRef.current);
             setHasInitialized(true);
           }
         } catch (error) {
@@ -987,7 +997,7 @@ export const Chat = ({
             error.status === 404 &&
             !hasSentRef.current
           ) {
-            leaveDeletedConversation();
+            leaveDeletedConversation(composerDraftRef.current, false);
             return;
           }
           if (!ignore) {
@@ -1008,7 +1018,7 @@ export const Chat = ({
     };
     // Only run when initialConversationId or pendingInput changes
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialConversationId, pendingInput]);
+  }, [initialConversationId, pendingSubmission]);
 
   const dismissImagesBanner = useCallback(() => {
     setImagesBannerDismissed(true);
@@ -1092,7 +1102,9 @@ export const Chat = ({
       // conversation would look empty apart from this new exchange. Two
       // submissions would otherwise wait here and resume on the same input.
       await historyFetchRef.current;
-      await runSubmit(messageOverride);
+      if (activeConversationIdRef.current === conversationId) {
+        await runSubmit(messageOverride);
+      }
     } finally {
       submitLockRef.current = false;
     }
@@ -1103,6 +1115,7 @@ export const Chat = ({
     // A question suggested by the right panel is a clean text submission: it
     // must not accidentally carry a file selected in the composer.
     const messageFiles = messageOverride === undefined ? files : null;
+    if (!message.trim() && !messageFiles?.length) return;
     // Inference-load cooldown: block new messages until the wait elapses.
     if (cooldownUntil && Date.now() < cooldownUntil) {
       return;
@@ -1143,71 +1156,38 @@ export const Chat = ({
       }
     }
 
+    if (activeConversationIdRef.current !== conversationId) return;
+
     if (!conversationId) {
-      // Save the message and files, then create the chat
-      setPendingFirstMessage({ input: message, attachments, forceWebSearch });
-      // Save input and files to Zustand store before navigation
-      setPendingChat(message, messageFiles);
-      if (checkProjectHasInstructions()) {
-        setHasProjectInstructions(true);
-      }
-      void createChatConversation(
-        {
-          title: message.length > 100 ? `${message.slice(0, 97)}...` : message,
+      try {
+        const title = message.trim();
+        const created = await createChatConversation({
+          title: title.length > 100 ? `${title.slice(0, 97)}...` : title,
           ...(pendingProjectId && { project: pendingProjectId }),
-        },
-        {
-          onSuccess: (data) => {
-            // Carry the project onto the just-created conversation so its
-            // indexing banner/gate keep showing after we clear pendingProjectId
-            // below (the getConversation refetch that normally repopulates this
-            // is skipped while the pending first message is in flight).
-            setConversationProjectId(pendingProjectId ?? null);
-            setProjectId(null);
-            setConversationId(data.id);
-            // Update the URL to /chat/<id>
-            void navigate(`/chat/${data.id}`);
-            // After setting the conversationId, submit the pending message
-            setTimeout(() => {
-              if (pendingFirstMessage) {
-                send(
-                  pendingFirstMessage.input,
-                  pendingFirstMessage.attachments ?? [],
-                );
-                setFiles(null);
-                if (fileInputRef.current) {
-                  fileInputRef.current.value = '';
-                }
-                setPendingFirstMessage(null);
-              }
-            }, 0);
-          },
-          onError: (error) => {
-            // The pending store was primed for a navigation that is not going
-            // to happen. It has to be cleared: the mount effect above submits
-            // whatever it finds there, so leaving the message behind would
-            // auto-send it into the next conversation the user opens. The
-            // composer still holds the text (this path returns before the
-            // message is handed over), so trying again just works.
-            clearPendingInput();
-            setPendingFirstMessage(null);
-            setChatErrorModal({
-              title: isRateLimitError(error)
-                ? t('Too many conversations')
-                : t('Error'),
-              message: (
-                <Text>
-                  {isRateLimitError(error)
-                    ? rateLimitMessage(error, t)
-                    : t(
-                        'Failed to start a new conversation. Please try again.',
-                      )}
-                </Text>
-              ),
-            });
-          },
-        },
-      );
+        });
+        if (activeConversationIdRef.current !== conversationId) return;
+        setPendingChat(message, messageFiles, {
+          targetConversationId: created.id,
+        });
+        setHasProjectInstructions(checkProjectHasInstructions());
+        setProjectId(null);
+        activeConversationIdRef.current = null;
+        void navigate(`/chat/${created.id}`);
+      } catch (error) {
+        if (activeConversationIdRef.current !== conversationId) return;
+        setChatErrorModal({
+          title: isRateLimitError(error)
+            ? t('Too many conversations')
+            : t('Error'),
+          message: (
+            <Text>
+              {isRateLimitError(error)
+                ? rateLimitMessage(error, t)
+                : t('Failed to start a new conversation. Please try again.')}
+            </Text>
+          ),
+        });
+      }
       return;
     }
 
@@ -1220,13 +1200,8 @@ export const Chat = ({
     if (keepComposer) {
       return;
     }
-    // Attendre un peu avant de vider les fichiers pour s'assurer qu'ils sont traités
-    setTimeout(() => {
-      setFiles(null);
-      if (fileInputRef.current) {
-        fileInputRef.current.value = '';
-      }
-    }, 100);
+    setFiles(null);
+    if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
   // This is intentionally only a technical bridge. The right panel owns its

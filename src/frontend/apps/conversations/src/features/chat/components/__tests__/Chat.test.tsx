@@ -5,7 +5,13 @@ import { deserialize, serialize } from 'node:v8';
 
 import { CunninghamProvider } from '@gouvfr-lasuite/cunningham-react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, render, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Suspense } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router';
@@ -58,11 +64,11 @@ vi.mock('remark-math', () => ({ default: () => {} }));
 
 vi.mock('@/core', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/core')>()),
-  useConfig: () => ({ data: {} }),
+  useConfig: () => ({ data: { chat_upload_accept: '.txt' } }),
 }));
 vi.mock('@/core/config', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/core/config')>()),
-  useConfig: () => ({ data: {} }),
+  useConfig: () => ({ data: { chat_upload_accept: '.txt' } }),
 }));
 vi.mock('@/features/chat/api/useAssistantHealth', () => ({
   useAssistantHealth: () => ({ data: undefined }),
@@ -70,8 +76,14 @@ vi.mock('@/features/chat/api/useAssistantHealth', () => ({
 vi.mock('@/features/chat/api/useLLMConfiguration', () => ({
   useLLMConfiguration: () => ({ data: { models: [] } }),
 }));
+const { createConversationMock } = vi.hoisted(() => ({
+  createConversationMock: vi.fn(),
+}));
 vi.mock('@/features/chat/api/useCreateConversation', () => ({
-  useCreateChatConversation: () => ({ mutate: vi.fn() }),
+  useCreateChatConversation: () => ({
+    mutate: createConversationMock,
+    mutateAsync: createConversationMock,
+  }),
 }));
 vi.mock('@/features/attachments/api/useProjectAttachments', () => ({
   useProjectAttachments: () => ({ data: undefined }),
@@ -85,6 +97,9 @@ vi.mock('@/features/attachments/hooks/useUploadFile', () => ({
     isErrorAttachment: false,
     errorAttachment: undefined,
   }),
+}));
+vi.mock('@/features/chat/hooks/useFileUrls', () => ({
+  useFileUrls: () => new Map(),
 }));
 vi.mock('@/features/sources-panel', () => ({
   useSourcePanelAnchor: () => null,
@@ -135,24 +150,26 @@ const HISTORY = [
   },
 ];
 
-const renderChat = (conversationId: string | undefined = 'conv-1') =>
-  render(
-    <MemoryRouter>
-      <QueryClientProvider
-        client={
-          new QueryClient({ defaultOptions: { queries: { retry: false } } })
-        }
-      >
-        <CunninghamProvider>
-          <ToastProvider>
-            <Suspense fallback={null}>
-              <Chat initialConversationId={conversationId} />
-            </Suspense>
-          </ToastProvider>
-        </CunninghamProvider>
-      </QueryClientProvider>
-    </MemoryRouter>,
-  );
+const chatTree = (conversationId: string, client: QueryClient) => (
+  <MemoryRouter>
+    <QueryClientProvider client={client}>
+      <CunninghamProvider>
+        <ToastProvider>
+          <Suspense fallback={null}>
+            <Chat initialConversationId={conversationId} />
+          </Suspense>
+        </ToastProvider>
+      </CunninghamProvider>
+    </QueryClientProvider>
+  </MemoryRouter>
+);
+
+const renderChat = (conversationId = 'conv-1') => {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  return render(chatTree(conversationId, client));
+};
 
 const chatPostCount = (mock: Mock) =>
   mock.mock.calls.filter((call) => String(call[0]).includes('/conversation/'))
@@ -173,9 +190,11 @@ describe('Chat message ownership', () => {
   const fetchAPIMock = vi.mocked(fetchAPI) as unknown as Mock;
   const getConversationMock = vi.mocked(getConversation) as unknown as Mock;
 
+  afterEach(() => vi.unstubAllGlobals());
+
   beforeEach(() => {
     vi.clearAllMocks();
-    usePendingChatStore.setState({ input: '', files: null });
+    usePendingChatStore.getState().clearPendingChat();
     fetchAPIMock.mockImplementation((url: string) => {
       if (url.startsWith('chat-cooldown')) {
         return Promise.resolve({
@@ -192,7 +211,9 @@ describe('Chat message ownership', () => {
     // message, clears the pending input, and that re-runs the effect below.
     // Its snapshot was taken before the message was stored, and applying it
     // used to wipe the question until the next reload.
-    usePendingChatStore.setState({ input: 'Carried question' });
+    usePendingChatStore.getState().setPendingChat('Carried question', null, {
+      targetConversationId: 'conv-1',
+    });
     getConversationMock.mockResolvedValue({ messages: [] });
 
     renderChat();
@@ -209,7 +230,9 @@ describe('Chat message ownership', () => {
   it('keeps the question on screen when the history request fails', async () => {
     // Same rule as a resolved snapshot: a failed refetch must not clear a
     // conversation the client has already sent into.
-    usePendingChatStore.setState({ input: 'Carried question' });
+    usePendingChatStore.getState().setPendingChat('Carried question', null, {
+      targetConversationId: 'conv-1',
+    });
     getConversationMock.mockRejectedValue(new Error('boom'));
 
     renderChat();
@@ -252,6 +275,51 @@ describe('Chat message ownership', () => {
       ]),
     );
     expect(chatPostCount(fetchAPIMock)).toBe(1);
+  });
+
+  it('creates only one conversation while the first creation is pending', async () => {
+    const request = Promise.withResolvers<{ id: string }>();
+    createConversationMock.mockReturnValue(request.promise);
+    renderChat('');
+
+    await ask('First question');
+    await userEvent.keyboard('{Enter}');
+
+    expect(createConversationMock).toHaveBeenCalledOnce();
+    expect(createConversationMock.mock.calls[0]?.[0]).toEqual({
+      title: 'First question',
+    });
+  });
+
+  it('drops the draft and attached file when switching conversations', async () => {
+    getConversationMock.mockResolvedValue({ messages: HISTORY });
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const { rerender } = render(chatTree('conv-1', client));
+    const file = new File(['synthetic'], 'fixture-one.txt', {
+      type: 'text/plain',
+    });
+    vi.stubGlobal(
+      'DataTransfer',
+      class {
+        files: File[] = [];
+        items = { add: (value: File) => this.files.push(value) };
+      },
+    );
+    fireEvent.change(screen.getByTestId('chat-file-input'), {
+      target: { files: [file] },
+    });
+    await userEvent.type(
+      screen.getByRole('textbox'),
+      'Draft for the first conversation',
+    );
+    expect(await screen.findByText('fixture-one.txt')).toBeInTheDocument();
+
+    rerender(chatTree('conv-2', client));
+
+    expect(screen.getByRole('textbox')).toHaveValue('');
+    expect(screen.queryByText('fixture-one.txt')).not.toBeInTheDocument();
   });
 
   it('replaces only the failed turn when retrying', async () => {
@@ -343,7 +411,7 @@ describe('Chat connector notices', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    usePendingChatStore.setState({ input: '', files: null });
+    usePendingChatStore.getState().clearPendingChat();
     getConversationMock.mockResolvedValue({ messages: [] });
   });
 
@@ -412,7 +480,7 @@ describe('Chat on a conversation deleted elsewhere', () => {
   const fetchAPIMock = vi.mocked(fetchAPI) as unknown as Mock;
   const getConversationMock = vi.mocked(getConversation) as unknown as Mock;
 
-  const renderAt = () =>
+  const renderAt = ({ resumeProject = false } = {}) =>
     render(
       <MemoryRouter initialEntries={['/chat/gone']}>
         <QueryClientProvider
@@ -424,10 +492,23 @@ describe('Chat on a conversation deleted elsewhere', () => {
             <ToastProvider>
               <Suspense fallback={null}>
                 <Routes>
-                  <Route path="/" element={<p>New conversation</p>} />
                   <Route
-                    path="/chat/:id"
+                    path="/"
+                    element={
+                      resumeProject ? (
+                        <Chat initialConversationId={undefined} />
+                      ) : (
+                        <p>New conversation</p>
+                      )
+                    }
+                  />
+                  <Route
+                    path="/chat/gone"
                     element={<Chat initialConversationId="gone" />}
+                  />
+                  <Route
+                    path="/chat/recovered"
+                    element={<Chat initialConversationId="recovered" />}
                   />
                 </Routes>
               </Suspense>
@@ -439,7 +520,7 @@ describe('Chat on a conversation deleted elsewhere', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    usePendingChatStore.setState({ input: '', files: null });
+    usePendingChatStore.getState().clearPendingChat();
     fetchAPIMock.mockImplementation((url: string) => {
       if (url.startsWith('chat-cooldown')) {
         return Promise.resolve({
@@ -480,5 +561,88 @@ describe('Chat on a conversation deleted elsewhere', () => {
         'This conversation was deleted: your message is sent in a new conversation.',
       ),
     ).toBeInTheDocument();
+  });
+
+  it('restores a manual draft if the history disappears before the project can be read', async () => {
+    const history = Promise.withResolvers();
+    getConversationMock.mockReturnValue(history.promise);
+    renderAt({ resumeProject: true });
+    await ask('Draft while history was loading');
+
+    await act(async () =>
+      history.reject(new APIError('Not found', { status: 404 })),
+    );
+
+    expect(
+      await screen.findByText(
+        'This conversation was deleted. Your draft was recovered.',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('textbox')).toHaveValue(
+      'Draft while history was loading',
+    );
+    expect(createConversationMock).not.toHaveBeenCalled();
+    expect(chatPostCount(fetchAPIMock)).toBe(0);
+  });
+
+  it('restarts a deleted project conversation in that project', async () => {
+    getConversationMock.mockResolvedValue({
+      messages: [],
+      project: { id: 'my-project' },
+    });
+    createConversationMock.mockResolvedValueOnce({ id: 'recovered' });
+    fetchAPIMock.mockImplementation((url: string) => {
+      if (url.startsWith('chat-cooldown')) {
+        return Promise.resolve({
+          ok: true,
+          json: () => Promise.resolve({ cooldown_seconds: 0 }),
+        });
+      }
+      if (url === 'chats/recovered/conversation/') {
+        return Promise.resolve({ ok: true, body: streamOf(ANSWER_STREAM) });
+      }
+      return Promise.resolve({ ok: false, status: 404 });
+    });
+    renderAt({ resumeProject: true });
+    await ask('Continue in my project');
+
+    await waitFor(() =>
+      expect(messageTexts()).toEqual([
+        'You said: Continue in my project',
+        'Assistant IA replied: An answer.',
+      ]),
+    );
+    expect(createConversationMock.mock.calls[0]?.[0]).toEqual({
+      title: 'Continue in my project',
+      project: 'my-project',
+    });
+    expect(chatPostCount(fetchAPIMock)).toBe(2);
+  });
+
+  it('keeps the draft when the deleted conversation’s project cannot be used', async () => {
+    getConversationMock.mockResolvedValue({
+      messages: [],
+      project: { id: 'my-project' },
+    });
+    createConversationMock.mockRejectedValueOnce(
+      new APIError('Unavailable project', { status: 400 }),
+    );
+    renderAt({ resumeProject: true });
+    await ask('Keep this draft');
+
+    expect(
+      await screen.findByText(
+        'Failed to start a new conversation. Please try again.',
+      ),
+    ).toBeInTheDocument();
+    expect(createConversationMock.mock.calls[0]?.[0]).toEqual({
+      title: 'Keep this draft',
+      project: 'my-project',
+    });
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() =>
+      expect(screen.getByRole('textbox')).toHaveValue('Keep this draft'),
+    );
+    expect(chatPostCount(fetchAPIMock)).toBe(1);
   });
 });

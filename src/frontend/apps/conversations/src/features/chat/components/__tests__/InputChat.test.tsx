@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import '@/i18n/initI18n';
@@ -39,7 +39,19 @@ vi.mock('@/features/chat/hooks/useFileUrls', () => ({
 
 // Mock child components
 vi.mock('../InputChatAction', () => ({
-  InputChatActions: () => <div data-testid="input-chat-actions">Actions</div>,
+  InputChatActions: ({
+    inputHasContent,
+    sendDisabled,
+  }: {
+    inputHasContent: boolean;
+    sendDisabled: boolean;
+  }) => (
+    <div data-testid="input-chat-actions">
+      <button type="submit" disabled={!inputHasContent || sendDisabled}>
+        Send
+      </button>
+    </div>
+  ),
 }));
 
 vi.mock('../SuggestionCarousel', () => ({
@@ -251,20 +263,52 @@ describe('InputChat', () => {
     ).toBeDisabled();
   });
 
-  it('should submit form when pressing Enter', async () => {
-    const user = userEvent.setup();
-    const handleSubmit = vi.fn((e) => e.preventDefault());
-    render(<InputChat {...defaultProps} handleSubmit={handleSubmit} />, {
-      wrapper: AppWrapper,
-    });
+  it.each([
+    { input: 'Question', file: false, allowed: true },
+    { input: '   ', file: false, allowed: false },
+    { input: '', file: true, allowed: true },
+  ])(
+    'validates Enter and Send alike for $input (file $file)',
+    async ({ input, file, allowed }) => {
+      const user = userEvent.setup();
+      const handleSubmit = vi.fn((e) => e.preventDefault());
+      const files = file
+        ? ({
+            0: new File(['fixture'], 'notes.txt'),
+            length: 1,
+          } as unknown as FileList)
+        : null;
+      render(
+        <InputChat
+          {...defaultProps}
+          input={input}
+          files={files}
+          handleSubmit={handleSubmit}
+        />,
+        {
+          wrapper: AppWrapper,
+        },
+      );
 
-    const textarea = screen.getByRole('textbox', {
-      name: 'Enter your message or a question',
-    });
-    await user.type(textarea, '{Enter}');
+      const textarea = screen.getByRole('textbox', {
+        name: 'Enter your message or a question',
+      });
+      await user.type(textarea, '{Enter}');
+      expect(handleSubmit).toHaveBeenCalledTimes(allowed ? 1 : 0);
+      handleSubmit.mockClear();
 
-    expect(handleSubmit).toHaveBeenCalled();
-  });
+      const send = screen.getByRole('button', { name: 'Send' });
+      expect(send).toHaveProperty('disabled', !allowed);
+      await user.click(send);
+      expect(handleSubmit).toHaveBeenCalledTimes(allowed ? 1 : 0);
+      if (!allowed) {
+        const form = (textarea as HTMLTextAreaElement).form;
+        expect(form).not.toBeNull();
+        fireEvent.submit(form!);
+        expect(handleSubmit).not.toHaveBeenCalled();
+      }
+    },
+  );
 
   it('should not submit form when pressing Shift+Enter', async () => {
     const user = userEvent.setup();
@@ -330,6 +374,7 @@ describe('InputChat', () => {
     render(
       <InputChat
         {...defaultProps}
+        input="Question"
         cooldownUntil={Date.now() - 1000}
         handleSubmit={handleSubmit}
       />,

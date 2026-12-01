@@ -302,6 +302,14 @@ export const InputChat = ({
     isAssistantBlocked ||
     (!!errorType && errorType !== 'generic');
 
+  const hasContent = Boolean(input?.trim() || files?.length);
+  const canSubmit =
+    hasContent &&
+    !isInputDisabled &&
+    status !== 'streaming' &&
+    status !== 'submitted' &&
+    cooldownRemaining === 0;
+
   const textareaPlaceholder =
     errorType && errorType !== 'generic'
       ? getChatErrorMessage(t, errorType)
@@ -359,28 +367,28 @@ export const InputChat = ({
 
   const handleTextareaKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-      if (e.key === 'Enter' && !e.ctrlKey && !e.shiftKey) {
+      if (
+        e.key === 'Enter' &&
+        !e.ctrlKey &&
+        !e.shiftKey &&
+        !e.nativeEvent.isComposing
+      ) {
         e.preventDefault();
-        if (isInputDisabled) return;
-        if (status === 'streaming' || status === 'submitted') return;
-        if (cooldownRemaining > 0) return;
+        if (!canSubmit) return;
         const textarea = e.target as HTMLTextAreaElement;
         textarea.style.height = '0';
         e.currentTarget.form?.requestSubmit?.();
       }
     },
-    [isInputDisabled, status, cooldownRemaining],
+    [canSubmit],
   );
 
   const handleFormSubmit = useCallback(
     (e: React.FormEvent<HTMLFormElement>) => {
-      if (isAssistantBlocked) {
-        e.preventDefault();
-        return;
-      }
-      handleSubmit(e);
+      e.preventDefault();
+      if (canSubmit) handleSubmit(e);
     },
-    [handleSubmit, isAssistantBlocked],
+    [handleSubmit, canSubmit],
   );
 
   const handlePaste = useCallback(
@@ -638,8 +646,8 @@ export const InputChat = ({
                 onModelSelect={onModelSelect}
                 selectedModel={selectedModel || null}
                 status={status}
-                inputHasContent={Boolean(input?.trim())}
-                sendDisabled={cooldownRemaining > 0}
+                inputHasContent={hasContent}
+                sendDisabled={!canSubmit}
                 onStop={onStop}
               />
             </Box>
