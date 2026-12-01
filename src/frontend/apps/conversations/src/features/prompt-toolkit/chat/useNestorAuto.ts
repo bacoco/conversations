@@ -65,16 +65,17 @@ export const useNestorAuto = (
     !!answerId &&
     !isResponding &&
     answerId !== chat.erasedAnswerId;
-  const advisedRef = useRef<string | null>(null);
+  const canAdvise = hasAnswer && isAutoOn(prefs, 'autoAdvice');
+  const { key, postAdvice } = chat;
+  const hasAdvice = chat.messages.some(
+    (message) => message.kind === 'advice' && message.answerId === answerId,
+  );
   useEffect(() => {
-    if (!hasAnswer || !answerId || !isAutoOn(prefs, 'autoAdvice')) return;
-    const known = chat.messages.some(
-      (m) => m.kind === 'advice' && m.answerId === answerId,
-    );
-    if (known || advisedRef.current === answerId) return;
-    advisedRef.current = answerId;
-    chat.postAdvice(answerId);
-  }, [hasAnswer, answerId, prefs, chat]);
+    if (!canAdvise || !answerId || hasAdvice) return;
+    const controller = new AbortController();
+    postAdvice(answerId, controller.signal);
+    return () => controller.abort();
+  }, [canAdvise, answerId, key, hasAdvice, postAdvice]);
 
   // Ways to go on, once the next questions are ready.
   const after = useAfterAnswer(

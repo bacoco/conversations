@@ -203,11 +203,7 @@ const useAccountToolsWidth = () => {
 };
 
 /** Both sections stay mounted so switching tabs keeps their content. */
-export const RightPanel = ({
-  isVisible: _isVisible = true,
-}: {
-  isVisible?: boolean;
-}) => {
+export const RightPanel = ({ isVisible = true }: { isVisible?: boolean }) => {
   const { t, i18n } = useTranslation();
   const { isDesktop } = useResponsiveStore();
   const accountToolsWidth = useAccountToolsWidth();
@@ -276,6 +272,8 @@ export const RightPanel = ({
   // Without the Albert relay there is no coach: the home cards instead.
   const showHome =
     isHomeRequested || welcomeShown || (mode === 'coach' && isAiUnavailable);
+  const visibleSection =
+    isVisible && !showHome && !fill && !showFavorites ? mode : null;
   // The open space, as named in the header.
   const current = showFavorites
     ? { icon: 'star', label: t('My favorites') }
@@ -467,7 +465,7 @@ export const RightPanel = ({
               // The chat scrolls by itself; its bar stays at the bottom.
               $css="flex: 1; min-height: 0;"
             >
-              <CoachPanel />
+              <CoachPanel isActive={visibleSection === 'coach'} />
             </Box>
             <Box
               $display={
@@ -499,7 +497,7 @@ export const RightPanel = ({
               }
               $css="min-height: 100%;"
             >
-              <ToolsPanel />
+              <ToolsPanel isActive={visibleSection === 'tools'} />
             </Box>
           </>
         )}

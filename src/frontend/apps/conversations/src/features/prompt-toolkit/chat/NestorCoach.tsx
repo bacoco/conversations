@@ -78,6 +78,12 @@ export const NestorCoach = ({ isActive = true }: { isActive?: boolean }) => {
   // At the same pace: a case to practise and a model, when really close.
   const close = useCloseMatches(chatInput, livePistes, trainer.item?.id);
 
+  const { setSheetOpen } = chat;
+  useEffect(() => {
+    if (!isActive) setSheetOpen(false);
+  }, [isActive, setSheetOpen]);
+
+  if (!isActive) return null;
   if (showSettings) {
     return (
       <NestorSettings
@@ -119,13 +125,11 @@ export const NestorCoach = ({ isActive = true }: { isActive?: boolean }) => {
           />
         </>
       )}
-      {isActive && (
-        <NestorBar
-          chat={chat}
-          highlight={touring ? undefined : demo.next}
-          onBar={demo.onBar}
-        />
-      )}
+      <NestorBar
+        chat={chat}
+        highlight={touring ? undefined : demo.next}
+        onBar={demo.onBar}
+      />
       <AskNestorSheet chat={chat} />
     </Box>
   );

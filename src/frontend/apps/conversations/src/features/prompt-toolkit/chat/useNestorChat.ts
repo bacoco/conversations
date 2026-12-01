@@ -235,9 +235,13 @@ export const useNestorChat = (language: string) => {
       kind: BusyKind,
       retry: RetryStep | null,
       task: (signal: AbortSignal, say: typeof post) => Promise<void>,
+      whileActive?: AbortSignal,
     ) => {
+      if (whileActive?.aborted) return;
       controllerRef.current?.abort();
       const controller = new AbortController();
+      const abort = () => controller.abort();
+      whileActive?.addEventListener('abort', abort, { once: true });
       controllerRef.current = controller;
       setBusy(kind);
       // A call stopped (new call, new request, other conversation) writes
@@ -254,6 +258,7 @@ export const useNestorChat = (language: string) => {
           ]);
         }
       } finally {
+        whileActive?.removeEventListener('abort', abort);
         if (controllerRef.current === controller) setBusy(null);
       }
     },
@@ -1064,7 +1069,7 @@ export const useNestorChat = (language: string) => {
 
   /** Nestor's advice on the latest answer (Auto, or asked). */
   const postAdvice = useCallback(
-    (answerId: string) => {
+    (answerId: string, whileActive?: AbortSignal) => {
       const all = messagesOf(store().chats, key);
       const turns = useMainConversationStore.getState().turns;
       const previous = lastOf(all, 'advice')?.note ?? null;
@@ -1078,36 +1083,41 @@ export const useNestorChat = (language: string) => {
         answer,
         turns.filter((turn) => turn.role === 'user').map((turn) => turn.text),
       );
-      void run('advice', null, async (signal, say) => {
-        const note = await coachThreadNote(
-          turns,
-          previous,
-          language,
-          signal,
-          gaps,
-          missing,
-          author,
-        );
-        const lesson = note.competency
-          ? LESSON_FOR_COMPETENCY[note.competency]
-          : undefined;
-        say(
-          {
-            kind: 'advice',
-            note,
-            missing,
+      void run(
+        'advice',
+        null,
+        async (signal, say) => {
+          const note = await coachThreadNote(
+            turns,
+            previous,
+            language,
+            signal,
             gaps,
-            answerId,
-            by: author,
-            ...(unfound.length && { unfound }),
-          },
-          missing.length
-            ? [{ id: 'redo-with-missing', primary: true }]
-            : lesson
-              ? [{ id: 'lesson' }]
-              : [],
-        );
-      });
+            missing,
+            author,
+          );
+          const lesson = note.competency
+            ? LESSON_FOR_COMPETENCY[note.competency]
+            : undefined;
+          say(
+            {
+              kind: 'advice',
+              note,
+              missing,
+              gaps,
+              answerId,
+              by: author,
+              ...(unfound.length && { unfound }),
+            },
+            missing.length
+              ? [{ id: 'redo-with-missing', primary: true }]
+              : lesson
+                ? [{ id: 'lesson' }]
+                : [],
+          );
+        },
+        whileActive,
+      );
     },
     [key, language, run, store],
   );

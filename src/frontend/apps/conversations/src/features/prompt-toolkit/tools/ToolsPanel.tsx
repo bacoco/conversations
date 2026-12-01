@@ -680,7 +680,7 @@ const rowCss = css`
 /** Tools that need Nestor, hence the Albert relay. */
 const AI_TOOLS = ['generator', 'improve', 'follow-up', 'my-style'];
 
-export const ToolsPanel = () => {
+export const ToolsPanel = ({ isActive = true }: { isActive?: boolean }) => {
   const { t } = useTranslation();
   const isAiAvailable = useAiAvailable();
   const tools = useMemo(() => getDailyTools(t), [t]);
@@ -824,7 +824,7 @@ export const ToolsPanel = () => {
   }
 
   if (openId === 'minutes') {
-    return <RecorderView key={resetKey} onBack={back} />;
+    return isActive ? <RecorderView key={resetKey} onBack={back} /> : null;
   }
 
   if (openId === 'library') {
