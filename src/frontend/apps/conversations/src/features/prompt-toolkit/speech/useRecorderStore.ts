@@ -12,8 +12,10 @@ interface RecorderState {
   owner: string;
   /** True once checked against the signed-in user, in this page. */
   isClaimed: boolean;
+  revision: number;
   setText: (text: string) => void;
-  append: (text: string) => void;
+  clear: () => void;
+  append: (text: string, revision: number) => void;
   /** The text kept for someone else is dropped, never shown. */
   claim: (userId: string) => void;
 }
@@ -32,17 +34,32 @@ export const useRecorderStore = create<RecorderState>()(
       updatedAt: 0,
       owner: '',
       isClaimed: false,
+      revision: 0,
       setText: (text) => set({ text, updatedAt: text ? Date.now() : 0 }),
-      append: (text) =>
+      clear: () =>
+        set((state) => ({
+          text: '',
+          updatedAt: 0,
+          revision: state.revision + 1,
+        })),
+      append: (text, revision) => {
+        if (get().revision !== revision) return;
         set((state) => ({
           text: appendText(state.text, text),
           updatedAt: Date.now(),
-        })),
+        }));
+      },
       claim: (userId) =>
         set(
           get().owner === userId
             ? { isClaimed: true }
-            : { text: '', updatedAt: 0, owner: userId, isClaimed: true },
+            : {
+                text: '',
+                updatedAt: 0,
+                owner: userId,
+                isClaimed: true,
+                revision: get().revision + 1,
+              },
         ),
     }),
     {

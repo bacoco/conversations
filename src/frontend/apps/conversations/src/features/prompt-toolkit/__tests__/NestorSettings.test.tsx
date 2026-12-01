@@ -5,6 +5,7 @@ import {
   NestorSettings as SettingsView,
 } from '../chat/NestorSettings';
 import { useNestorThreadKey } from '../chat/useNestorThreadKey';
+import { useRecorderStore } from '../speech/useRecorderStore';
 import { useCoachPrefsStore } from '../stores/useCoachPrefsStore';
 import { DEMO_KEY, useDemoStore } from '../stores/useDemoStore';
 import { messagesOf, useNestorChatStore } from '../stores/useNestorChatStore';
@@ -109,16 +110,34 @@ describe('Nestor’s settings', () => {
     useProfileStore.setState({ job: { id: 'rh', label: 'Gestionnaire RH' } });
     useCoachPrefsStore.getState().addKnownPart('form');
     usePromptToolkitStore.setState({ hasSeenWelcome: true });
+    const recorder = useRecorderStore.getState();
+    recorder.claim('fixture-user');
+    recorder.setText('Transcription synthétique à effacer');
+    const revision = useRecorderStore.getState().revision;
     render(<NestorSettings onClose={vi.fn()} />);
     fireEvent.click(
       screen.getByRole('button', { name: 'Start again from zero' }),
     );
     // Nothing yet: a yes first.
     expect(useProfileStore.getState().job?.id).toBe('rh');
+    expect(useRecorderStore.getState().text).toBe(
+      'Transcription synthétique à effacer',
+    );
     fireEvent.click(
       screen.getByRole('button', { name: 'Yes, erase everything' }),
     );
     expect(useProfileStore.getState().job).toBeNull();
+    expect(useRecorderStore.getState().text).toBe('');
+    recorder.append('Résultat en vol', revision);
+    expect(useRecorderStore.getState().text).toBe('');
+    expect(sessionStorage.getItem('nestor-recorder')).not.toContain(
+      'Transcription synthétique',
+    );
+    recorder.append(
+      'Nouvelle transcription',
+      useRecorderStore.getState().revision,
+    );
+    expect(useRecorderStore.getState().text).toBe('Nouvelle transcription');
     expect(useCoachPrefsStore.getState().knownParts).toEqual([]);
     expect(usePromptToolkitStore.getState().hasSeenWelcome).toBe(false);
   });

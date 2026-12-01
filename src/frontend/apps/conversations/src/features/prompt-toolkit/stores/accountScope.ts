@@ -3,6 +3,7 @@ import { useLearnProgressStore } from '../learn/useLearnProgressStore';
 import { useLibraryStore } from '../library/useLibraryStore';
 import { useMyPromptsStore } from '../library/useMyPromptsStore';
 import { useRewardsStore } from '../rewards/useRewardsStore';
+import { useRecorderStore } from '../speech/useRecorderStore';
 import { useToolsUsageStore } from '../tools/useToolsUsageStore';
 
 import { useCoachHistoryStore } from './useCoachHistoryStore';
@@ -67,6 +68,7 @@ const eraseAll = () =>
  */
 export const startNestorAgain = () => {
   eraseAll();
+  useRecorderStore.getState().clear();
   usePromptToolkitStore.setState({ hasSeenWelcome: false });
 };
 

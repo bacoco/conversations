@@ -114,7 +114,8 @@ export const RecorderView = ({ onBack }: { onBack: () => void }) => {
   const text = useRecorderStore((state) => (state.isClaimed ? state.text : ''));
   const setText = useRecorderStore((state) => state.setText);
   const append = useRecorderStore((state) => state.append);
-  useSectionReset('tools', () => setText(''));
+  const clearText = useRecorderStore((state) => state.clear);
+  useSectionReset('tools', clearText);
 
   // Transcribed in the language chosen in the settings (French by default).
   const language = speechLanguageOf(i18n.language);
@@ -124,11 +125,12 @@ export const RecorderView = ({ onBack }: { onBack: () => void }) => {
     total: number;
   } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const recordingRevision = useRef(useRecorderStore.getState().revision);
 
   const capture = useSpeechCapture({
     language,
     chunkSeconds: CHUNK_SECONDS,
-    onText: append,
+    onText: (piece) => append(piece, recordingRevision.current),
     live: true,
   });
   const { error, clearError } = capture;
@@ -157,6 +159,7 @@ export const RecorderView = ({ onBack }: { onBack: () => void }) => {
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file) return;
+    const revision = useRecorderStore.getState().revision;
     let failed = 0;
     try {
       setImporting({ done: 0, total: 1 });
@@ -164,13 +167,14 @@ export const RecorderView = ({ onBack }: { onBack: () => void }) => {
       setImporting({ done: 0, total: count });
       let previous = '';
       for (let index = 0; index < count; index++) {
+        if (useRecorderStore.getState().revision !== revision) return;
         // One piece that fails does not stop the others.
         try {
           const added = await transcribe(piece(index), language, {
             previous,
           });
           previous = `${previous} ${added}`.slice(-400);
-          append(added);
+          append(added, revision);
         } catch {
           failed += 1;
         }
@@ -362,9 +366,15 @@ export const RecorderView = ({ onBack }: { onBack: () => void }) => {
               <Box
                 as="button"
                 type="button"
-                onClick={() =>
-                  isActive ? capture.stop() : void capture.start()
-                }
+                onClick={() => {
+                  if (isActive) {
+                    capture.stop();
+                  } else {
+                    recordingRevision.current =
+                      useRecorderStore.getState().revision;
+                    void capture.start();
+                  }
+                }}
                 disabled={!!importing || capture.status === 'transcribing'}
                 aria-label={
                   isActive ? t('Finish the recording') : t('Start recording')
