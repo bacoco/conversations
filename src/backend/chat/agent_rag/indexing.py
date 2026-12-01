@@ -22,19 +22,21 @@ conversation flow:
 import logging
 import time
 from io import BytesIO
+from uuid import uuid4
 
 from django.conf import settings
+from django.core.cache import cache
 from django.core.files.storage import default_storage
 from django.db import transaction
+from django.utils import timezone
 from django.utils.module_loading import import_string
 
 import httpx
-
-from core.file_upload.enums import AttachmentStatus
-
 from chat.constants import IMAGE_MIME_PREFIX, MARKDOWN_MIME_TYPE, TEXT_MIME_PREFIX
 from chat.enums import AttachmentIndexState
 from chat.models import ChatConversationAttachment, ChatProject
+
+from core.file_upload.enums import AttachmentStatus
 
 logger = logging.getLogger(__name__)
 
@@ -76,7 +78,7 @@ def _ensure_project_collection(project: ChatProject):
     return backend_class(collection_id=collection_id)
 
 
-def _write_markdown_companion(attachment: ChatConversationAttachment, parsed_content: str) -> None:
+def write_markdown_companion(attachment: ChatConversationAttachment, parsed_content: str) -> None:
     """Persist the hidden markdown companion (S3 blob + row) for a non-text input.
 
     Written to a distinct S3 key (suffixed with `.md`) so the original binary
@@ -89,8 +91,9 @@ def _write_markdown_companion(attachment: ChatConversationAttachment, parsed_con
         f"{attachment.key}.md", BytesIO(parsed_content.encode("utf-8"))
     )
     ChatConversationAttachment.objects.create(
-        project=attachment.project,
-        uploaded_by=attachment.uploaded_by,
+        project_id=attachment.project_id,
+        conversation_id=attachment.conversation_id,
+        uploaded_by_id=attachment.uploaded_by_id,
         key=stored_key,
         file_name=f"{attachment.file_name}.md",
         content_type=MARKDOWN_MIME_TYPE,
@@ -167,7 +170,62 @@ def parse_and_store_with_retry(
     raise AssertionError("unreachable: loop returns or raises")  # pragma: no cover
 
 
+def _lock_project_source(attachment):
+    return (
+        ChatProject.objects.select_for_update().filter(pk=attachment.project_id).exists()
+        and ChatConversationAttachment.objects.select_for_update().filter(pk=attachment.pk).exists()
+    )
+
+
+def _publish_project_index(attachment, rag_document_id, parsed_content):
+    companion_error = None
+    with transaction.atomic():
+        if not _lock_project_source(attachment):
+            return False
+        attachment.rag_document_id = rag_document_id
+        attachment.index_state = AttachmentIndexState.INDEXED
+        attachment.is_indexed = True
+        attachment.processing_error = None
+        attachment.save(
+            update_fields=[
+                "rag_document_id",
+                "index_state",
+                "is_indexed",
+                "processing_error",
+                "updated_at",
+            ]
+        )
+        if not attachment.content_type.startswith(TEXT_MIME_PREFIX):
+            try:
+                with transaction.atomic():
+                    write_markdown_companion(attachment, parsed_content)
+            except Exception as exc:  # noqa: BLE001  # pylint: disable=broad-except
+                companion_error = exc
+
+    if companion_error is not None:
+        raise companion_error
+    return True
+
+
 def index_project_attachment(attachment: ChatConversationAttachment) -> None:
+    """Index a project attachment while at most one worker holds its claim."""
+    key = f"project-attachment-index:{attachment.pk}"
+    token = str(uuid4())
+    ttl = settings.CELERY_TASK_TIME_LIMIT + 60
+    if not cache.add(key, token, timeout=ttl):
+        return
+    try:
+        try:
+            attachment.refresh_from_db()
+        except ChatConversationAttachment.DoesNotExist:
+            return
+        _index_project_attachment(attachment)
+    finally:
+        if cache.get(key) == token:
+            cache.delete(key)
+
+
+def _index_project_attachment(attachment: ChatConversationAttachment) -> None:
     """Parse the attachment and store it in the project's RAG collection.
 
     Mirrors the conversation indexing path in `pydantic_ai._parse_input_documents`:
@@ -229,7 +287,10 @@ def index_project_attachment(attachment: ChatConversationAttachment) -> None:
                     parsed_content = backend.parse_document(
                         attachment.file_name, attachment.content_type, file.read()
                     )
-                _write_markdown_companion(attachment, parsed_content)
+                with transaction.atomic():
+                    if not _lock_project_source(attachment):
+                        return
+                    write_markdown_companion(attachment, parsed_content)
                 logger.info(
                     "Rebuilt missing markdown companion for project attachment %s", attachment.pk
                 )
@@ -246,7 +307,10 @@ def index_project_attachment(attachment: ChatConversationAttachment) -> None:
     project = attachment.project
 
     attachment.index_state = AttachmentIndexState.INDEXING
-    attachment.save(update_fields=["index_state", "updated_at"])
+    if not ChatConversationAttachment.objects.filter(pk=attachment.pk).update(
+        index_state=attachment.index_state, updated_at=timezone.now()
+    ):
+        return
 
     try:
         backend = _ensure_project_collection(project)
@@ -273,30 +337,10 @@ def index_project_attachment(attachment: ChatConversationAttachment) -> None:
         if not rag_document_id:
             raise ValueError("RAG backend returned no document id for the stored attachment")
 
-        # Persist the backend id BEFORE the companion side-effects below: the
-        # chunks already exist in the RAG backend, so any later failure (S3
-        # save, companion row create) must not leave us re-indexing on retry
-        # and duplicating chunks. The early-return guard above keys off this
-        # field.
-        attachment.rag_document_id = rag_document_id
-        attachment.index_state = AttachmentIndexState.INDEXED
-        attachment.is_indexed = True
-        attachment.processing_error = None
-        attachment.save(
-            update_fields=[
-                "rag_document_id",
-                "index_state",
-                "is_indexed",
-                "processing_error",
-                "updated_at",
-            ]
-        )
-
-        # Create the hidden markdown companion for non-text inputs so summarize
-        # and the system-prompt listing can read parsed content from S3 the same
-        # way they do for conversation attachments.
-        if not attachment.content_type.startswith(TEXT_MIME_PREFIX):
-            _write_markdown_companion(attachment, parsed_content)
+        if not _publish_project_index(attachment, rag_document_id, parsed_content):
+            # The original may have been deleted or replaced during the remote call.
+            backend.delete_document(rag_document_id)
+            return
 
         logger.info(
             "Indexed project attachment %s (rag_document_id=%s, project=%s).",
@@ -316,4 +360,8 @@ def index_project_attachment(attachment: ChatConversationAttachment) -> None:
         )
         attachment.index_state = AttachmentIndexState.FAILED
         attachment.processing_error = detail
-        attachment.save(update_fields=["index_state", "processing_error", "updated_at"])
+        ChatConversationAttachment.objects.filter(pk=attachment.pk).update(
+            index_state=attachment.index_state,
+            processing_error=attachment.processing_error,
+            updated_at=timezone.now(),
+        )

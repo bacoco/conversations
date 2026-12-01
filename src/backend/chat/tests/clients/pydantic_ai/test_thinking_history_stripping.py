@@ -6,7 +6,11 @@ from unittest.mock import MagicMock, PropertyMock, patch
 
 import pytest
 from asgiref.sync import sync_to_async
+from chat.ai_sdk_types import FileUIPart, TextUIPart, UIMessage
+from chat.clients.pydantic_ai import AIAgentService, _strip_thinking_parts
+from chat.factories import ChatConversationAttachmentFactory, ChatConversationFactory
 from pydantic_ai.messages import (
+    ImageUrl,
     ModelMessagesTypeAdapter,
     ModelRequest,
     ModelResponse,
@@ -15,9 +19,7 @@ from pydantic_ai.messages import (
     UserPromptPart,
 )
 
-from chat.ai_sdk_types import TextUIPart, UIMessage
-from chat.clients.pydantic_ai import AIAgentService, _strip_thinking_parts
-from chat.factories import ChatConversationFactory
+from core.file_upload.enums import AttachmentStatus
 
 pytestmark = pytest.mark.django_db()
 
@@ -140,3 +142,50 @@ async def test_thinking_parts_kept_when_model_supports_thinking():
     assert len(history) == 1
     assert isinstance(history[0], ModelResponse)
     assert any(isinstance(p, ThinkingPart) for p in history[0].parts)
+
+
+@pytest.mark.asyncio
+async def test_prepared_model_media_only_signs_ready_conversation_images():
+    conversation = await sync_to_async(ChatConversationFactory)()
+    ready, pending = [
+        await sync_to_async(ChatConversationAttachmentFactory)(
+            conversation=conversation,
+            uploaded_by=conversation.owner,
+            file_name="fixture.png",
+            content_type="image/png",
+            upload_state=state,
+        )
+        for state in (AttachmentStatus.READY, AttachmentStatus.PENDING)
+    ]
+    parts = [
+        FileUIPart(
+            type="file",
+            url=f"/media-key/{attachment.key}",
+            mediaType="image/png",
+            filename=attachment.file_name,
+        )
+        for attachment in (ready, pending)
+    ]
+    archive = [
+        ModelRequest(parts=[UserPromptPart(content=["Older sample", ImageUrl(url=parts[1].url)])])
+    ]
+    conversation.pydantic_messages = json.loads(
+        ModelMessagesTypeAdapter.dump_json(archive).decode()
+    )
+    message = UIMessage(
+        id="fixture",
+        role="user",
+        parts=[TextUIPart(type="text", text="Describe this sample"), *parts],
+    )
+    service = AIAgentService(conversation, user=conversation.owner)
+
+    with patch(
+        "chat.agents.local_media_url_processors._get_file_url_for_llm",
+        return_value="https://files.example.test/ready",
+    ) as authorize:
+        _, images, _, _, _, history, _ = await service._prepare_agent_run([message])
+
+    assert [part.url for part in images] == ["https://files.example.test/ready"]
+    assert history[0].parts[0].content == ["Older sample"]
+    assert authorize.call_count == 1
+    assert authorize.call_args.args[0] == ready.key

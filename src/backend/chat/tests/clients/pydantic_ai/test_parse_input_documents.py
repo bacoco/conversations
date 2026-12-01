@@ -6,11 +6,12 @@ from unittest.mock import MagicMock, patch
 import pytest
 from asgiref.sync import sync_to_async
 from celery.exceptions import TimeoutError as CeleryTimeoutError
-from pydantic_ai.messages import DocumentUrl
-
 from chat.clients.pydantic_ai import DOCUMENT_URL_PREFIX, AIAgentService
 from chat.enums import CollectionIndexState
-from chat.factories import ChatConversationFactory
+from chat.factories import ChatConversationAttachmentFactory, ChatConversationFactory
+from pydantic_ai.messages import DocumentUrl
+
+from core.file_upload.enums import AttachmentStatus
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -55,14 +56,42 @@ def _mock_failing_parse_task(exception):
     return task
 
 
+async def _stored_document(conversation, state=AttachmentStatus.READY):
+    attachment = await sync_to_async(ChatConversationAttachmentFactory)(
+        conversation=conversation,
+        uploaded_by=conversation.owner,
+        file_name="fixture.txt",
+        content_type="text/plain",
+        upload_state=state,
+    )
+    return DocumentUrl(url=f"{DOCUMENT_URL_PREFIX}{attachment.key}", media_type="text/plain")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("state", [AttachmentStatus.PENDING, AttachmentStatus.ANALYZING])
+async def test_parse_waits_for_a_ready_attachment_before_queueing(state):
+    conversation = await sync_to_async(ChatConversationFactory)(collection_id="col-1")
+    service = AIAgentService(conversation, user=conversation.owner)
+    document = await _stored_document(conversation, state)
+    with (
+        patch("chat.clients.pydantic_ai.document_store_backend", _mock_backend_class()),
+        patch(
+            "chat.clients.pydantic_ai.parse_and_store_conversation_document_task",
+            _mock_parse_task("doc-42"),
+        ) as task,
+        pytest.raises(ValueError, match="not ready"),
+    ):
+        await service._parse_input_documents([document])
+    task.delay.assert_not_called()
+
+
 @pytest.mark.asyncio
 async def test_index_state_set_to_indexed_when_rag_document_id_returned():
     """index_state is saved as INDEXED when at least one document is successfully indexed."""
     conversation = await sync_to_async(ChatConversationFactory)(collection_id="col-1")
     service = AIAgentService(conversation, user=conversation.owner)
 
-    url = f"{DOCUMENT_URL_PREFIX}{conversation.pk}/attachments/file.txt"
-    document = DocumentUrl(url=url, media_type="text/plain")
+    document = await _stored_document(conversation)
     with (
         patch("chat.clients.pydantic_ai.document_store_backend", _mock_backend_class()),
         patch(
@@ -85,8 +114,7 @@ async def test_index_state_not_saved_when_rag_document_id_is_none():
     )
     service = AIAgentService(conversation, user=conversation.owner)
 
-    url = f"{DOCUMENT_URL_PREFIX}{conversation.pk}/attachments/file.txt"
-    document = DocumentUrl(url=url, media_type="text/plain")
+    document = await _stored_document(conversation)
     with (
         patch("chat.clients.pydantic_ai.document_store_backend", _mock_backend_class()),
         patch(
@@ -110,8 +138,7 @@ async def test_result_is_forgotten_when_parse_task_fails():
     conversation = await sync_to_async(ChatConversationFactory)(collection_id="col-1")
     service = AIAgentService(conversation, user=conversation.owner)
 
-    url = f"{DOCUMENT_URL_PREFIX}{conversation.pk}/attachments/file.txt"
-    document = DocumentUrl(url=url, media_type="text/plain")
+    document = await _stored_document(conversation)
     task = _mock_failing_parse_task(RuntimeError("parse exploded"))
     with (
         patch("chat.clients.pydantic_ai.document_store_backend", _mock_backend_class()),
@@ -133,8 +160,7 @@ async def test_task_is_revoked_when_result_wait_times_out():
     conversation = await sync_to_async(ChatConversationFactory)(collection_id="col-1")
     service = AIAgentService(conversation, user=conversation.owner)
 
-    url = f"{DOCUMENT_URL_PREFIX}{conversation.pk}/attachments/file.txt"
-    document = DocumentUrl(url=url, media_type="text/plain")
+    document = await _stored_document(conversation)
     task = _mock_failing_parse_task(CeleryTimeoutError("result wait timed out"))
     with (
         patch("chat.clients.pydantic_ai.document_store_backend", _mock_backend_class()),
@@ -145,3 +171,20 @@ async def test_task_is_revoked_when_result_wait_times_out():
 
     task.delay.return_value.revoke.assert_called_once()
     task.delay.return_value.forget.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_ready_attachment_is_only_queued_once_when_used_again():
+    conversation = await sync_to_async(ChatConversationFactory)(collection_id="col-1")
+    service = AIAgentService(conversation, user=conversation.owner)
+    document = await _stored_document(conversation)
+    with (
+        patch("chat.clients.pydantic_ai.document_store_backend", _mock_backend_class()),
+        patch(
+            "chat.clients.pydantic_ai.parse_and_store_conversation_document_task",
+            _mock_parse_task("doc-42"),
+        ) as task,
+    ):
+        await service._parse_input_documents([document])
+        await service._parse_input_documents([document])
+    task.delay.assert_called_once()

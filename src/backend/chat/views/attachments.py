@@ -5,12 +5,18 @@ from uuid import uuid4
 
 from django.conf import settings
 from django.core.files.storage import default_storage
+from django.db import transaction
 from django.db.models import Q
 from django.http import Http404
 from django.utils.module_loading import import_string
 from django.utils.translation import gettext_lazy as _
 
 import magic
+from chat import models, serializers
+from chat.constants import IMAGE_MIME_PREFIX
+from chat.enums import AttachmentIndexState
+from chat.tasks import index_project_attachment_task
+from chat.views.helpers import _bulk_delete_s3_blobs
 from lasuite.malware_detection import malware_detection
 from rest_framework import decorators, mixins, permissions, status, viewsets
 from rest_framework.exceptions import ValidationError
@@ -22,12 +28,6 @@ from core.file_upload import enums
 from core.file_upload.enums import AttachmentStatus
 from core.file_upload.mixins import AttachmentMixin
 from core.file_upload.serializers import FileUploadSerializer
-
-from chat import models, serializers
-from chat.constants import IMAGE_MIME_PREFIX
-from chat.enums import AttachmentIndexState
-from chat.tasks import index_project_attachment_task
-from chat.views.helpers import _bulk_delete_s3_blobs
 
 logger = logging.getLogger(__name__)
 
@@ -372,6 +372,7 @@ class ChatProjectAttachmentViewSet(  # pylint: disable=too-many-ancestors
         serializer = self.get_serializer(attachment)
         return Response(serializer.data, status=status.HTTP_200_OK)
 
+    @transaction.atomic
     def perform_destroy(self, instance):
         """Delete the attachment, its companion markdown row, S3 blob, and RAG document.
 
@@ -389,6 +390,19 @@ class ChatProjectAttachmentViewSet(  # pylint: disable=too-many-ancestors
         then dropped explicitly so it doesn't outlive the original. Text-only
         uploads have no companion - the bulk filter below is a no-op for them.
         """
+        if (
+            not models.ChatProject.objects.select_for_update()
+            .filter(pk=instance.project_id)
+            .exists()
+        ):
+            return
+        try:
+            instance.refresh_from_db(
+                from_queryset=models.ChatConversationAttachment.objects.select_for_update()
+            )
+        except models.ChatConversationAttachment.DoesNotExist:
+            return
+
         if instance.rag_document_id and instance.project and instance.project.collection_id:
             try:
                 backend_class = import_string(settings.RAG_DOCUMENT_SEARCH_BACKEND)

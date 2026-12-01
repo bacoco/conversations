@@ -17,13 +17,14 @@ from django.core.cache import cache
 from django.core.files.storage import default_storage
 
 from asgiref.sync import sync_to_async
+from chat.constants import IMAGE_MIME_PREFIX
+from chat.models import ChatConversation, ChatConversationAttachment
 from pydantic_ai import DocumentUrl, ImageUrl, ModelMessage, ModelRequest, UserPromptPart
 
 from core.file_upload.enums import AttachmentStatus, FileToLLMMode
 from core.file_upload.utils import generate_retrieve_policy
 
-from chat.constants import IMAGE_MIME_PREFIX
-from chat.models import ChatConversation, ChatConversationAttachment
+LOCAL_MEDIA_PREFIX = "/media-key/"
 
 logger = logging.getLogger(__name__)
 
@@ -106,10 +107,19 @@ def _get_file_url_for_llm(key: str, mode: str | None = None) -> str:
     return generate_retrieve_policy(key)
 
 
+def local_media_key(content):
+    """Return the storage key for a local model media part."""
+    if isinstance(content, (ImageUrl, DocumentUrl)) and content.url.startswith(LOCAL_MEDIA_PREFIX):
+        return content.url.removeprefix(LOCAL_MEDIA_PREFIX)
+    return None
+
+
 def update_local_urls(
     conversation: ChatConversation,
     contents: Iterable[ImageUrl | DocumentUrl],
     updated_url: Dict[str, str] | None = None,
+    *,
+    ready_media: dict[str, str] | None = None,
 ) -> Iterable[ImageUrl | DocumentUrl]:
     """
     Replace local image or document URLs in the content list to use appropriate S3 URLs
@@ -126,10 +136,18 @@ def update_local_urls(
         Iterable[ImageUrl | DocumentUrl]: Updated iterable of UserContent objects
             with appropriate S3 URLs based on the configured mode.
     """
-    # When images are stored locally, there is no host in the URL, so we can
-    # just check if the URL starts, frontend adds a prefix `/media-key/` to the key.
-    local_media_url_prefix = "/media-key/"
-    local_media_url_prefix_len = len(local_media_url_prefix)
+    if ready_media is not None:
+
+        def can_use(item):
+            key = local_media_key(item)
+            if key is None:
+                return True
+            content_type = ready_media.get(key)
+            return content_type is not None and (
+                content_type.startswith(IMAGE_MIME_PREFIX) == isinstance(item, ImageUrl)
+            )
+
+        contents = [item for item in contents if can_use(item)]
 
     # Filter only ImageUrl contents
     media_contents = (c for c in contents if isinstance(c, (ImageUrl, DocumentUrl)))
@@ -138,11 +156,10 @@ def update_local_urls(
     upload_mode = settings.FILE_TO_LLM_MODE
 
     for content in media_contents:
-        idx = content.url.find(local_media_url_prefix)
+        key = local_media_key(content)
 
-        if idx == 0:
+        if key is not None:
             _initial_url = str(content.url)
-            key = content.url[local_media_url_prefix_len:]
 
             # Security check: ensure the image belongs to the conversation, if yes,
             # the user had access to the endpoint, so they have access to the image.
@@ -160,7 +177,10 @@ def update_local_urls(
 
 
 def update_history_local_urls(
-    conversation: ChatConversation, messages: list[ModelMessage]
+    conversation: ChatConversation,
+    messages: list[ModelMessage],
+    *,
+    ready_media: dict[str, str] | None = None,
 ) -> list[ModelMessage]:
     """
     Replace local image/documents URLs in the message list to use appropriate S3 URLs.
@@ -184,7 +204,12 @@ def update_history_local_urls(
         user_parts = (part for part in message.parts if isinstance(part, UserPromptPart))
 
         for part in user_parts:
-            update_local_urls(conversation, part.content)
+            if ready_media is None:
+                update_local_urls(conversation, part.content)
+            elif not isinstance(part.content, str):
+                part.content = list(
+                    update_local_urls(conversation, part.content, ready_media=ready_media)
+                )
 
     return messages
 

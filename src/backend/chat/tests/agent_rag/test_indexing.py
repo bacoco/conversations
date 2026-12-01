@@ -3,6 +3,7 @@
 import io
 import logging
 import zipfile
+from unittest.mock import Mock
 
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
@@ -10,14 +11,13 @@ from django.core.files.storage import default_storage
 import httpx
 import pytest
 import respx
-from rest_framework import status
-
-from core.file_upload.enums import AttachmentStatus
-
 from chat import factories
 from chat.agent_rag.indexing import index_project_attachment, is_indexable_for_rag
 from chat.enums import AttachmentIndexState
 from chat.models import ChatConversationAttachment
+from rest_framework import status
+
+from core.file_upload.enums import AttachmentStatus
 
 pytestmark = pytest.mark.django_db
 
@@ -510,3 +510,44 @@ def test_index_does_not_create_companion_for_text_input(project_text_attachment)
         project_id=project_text_attachment.project_id,
         conversion_from=project_text_attachment.key,
     ).exists()
+
+
+def test_index_ignores_second_worker_while_the_first_is_storing(
+    project_text_attachment, monkeypatch
+):
+    attachment = project_text_attachment
+    backend = Mock()
+    calls = []
+
+    def store(*args, **kwargs):
+        calls.append(kwargs["name"])
+        if len(calls) == 1:
+            index_project_attachment(ChatConversationAttachment.objects.get(pk=attachment.pk))
+        return "parsed sample", "53"
+
+    monkeypatch.setattr("chat.agent_rag.indexing._ensure_project_collection", lambda *_: backend)
+    monkeypatch.setattr("chat.agent_rag.indexing.parse_and_store_with_retry", store)
+    index_project_attachment(attachment)
+    attachment.refresh_from_db()
+
+    assert calls == ["hello.txt"]
+    assert attachment.rag_document_id == "53"
+
+
+def test_index_removes_its_remote_document_if_the_source_was_replaced(
+    project_text_attachment, monkeypatch
+):
+    attachment = project_text_attachment
+    pk = attachment.pk
+    backend = Mock()
+
+    def store(*args, **kwargs):
+        ChatConversationAttachment.objects.filter(pk=pk).delete()
+        return "parsed sample", "53"
+
+    monkeypatch.setattr("chat.agent_rag.indexing._ensure_project_collection", lambda *_: backend)
+    monkeypatch.setattr("chat.agent_rag.indexing.parse_and_store_with_retry", store)
+    index_project_attachment(attachment)
+
+    backend.delete_document.assert_called_once_with("53")
+    assert not ChatConversationAttachment.objects.filter(pk=pk).exists()

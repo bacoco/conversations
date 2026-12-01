@@ -83,52 +83,20 @@ import logging
 import os
 import time
 import uuid
-from contextlib import AsyncExitStack, ExitStack
-from io import BytesIO
+from contextlib import AsyncExitStack, ExitStack, asynccontextmanager
 from typing import AsyncGenerator, Dict, List, Optional, Tuple, Union
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
-from django.core.files.storage import default_storage
+from django.db.models import Q
 from django.utils.module_loading import import_string
 from django.utils.translation import gettext_lazy as _
 
 from asgiref.sync import sync_to_async
 from celery.exceptions import TimeoutError as CeleryTimeoutError
-from langfuse import get_client, propagate_attributes
-from pydantic_ai import Agent, InstrumentationSettings, RunContext, RunUsage
-from pydantic_ai.capabilities import Instrumentation, ProcessHistory
-from pydantic_ai.exceptions import ModelAPIError, ModelHTTPError
-from pydantic_ai.messages import (
-    BinaryContent,
-    DocumentUrl,
-    FunctionToolCallEvent,
-    FunctionToolResultEvent,
-    ImageUrl,
-    ModelMessage,
-    ModelMessagesTypeAdapter,
-    ModelRequest,
-    ModelResponse,
-    PartDeltaEvent,
-    PartStartEvent,
-    RetryPromptPart,
-    TextPart,
-    TextPartDelta,
-    ThinkingPart,
-    ThinkingPartDelta,
-    ToolCallPart,
-    ToolCallPartDelta,
-    ToolReturn,
-    ToolReturnPart,
-    UserPromptPart,
-)
-from pydantic_ai.models import Model, infer_model_profile
-
-from core.analytics import acapture_event
-from core.feature_flags.helpers import is_feature_enabled
-
 from chat import models
+from chat.agent_rag.indexing import write_markdown_companion
 from chat.agents.conversation import ConversationAgent, TitleGenerationAgent
 from chat.agents.history_processors import (
     SUMMARY_SYSTEM_PREFIX,
@@ -140,6 +108,7 @@ from chat.agents.history_processors import (
 )
 from chat.agents.local_media_url_processors import (
     build_project_image_urls,
+    local_media_key,
     project_has_image_attachments,
     update_history_local_urls,
     update_local_urls,
@@ -173,7 +142,6 @@ from chat.constants import (
     HISTORY_SUMMARY_CLAIM_DEAD_GRACE_SECONDS,
     HISTORY_SUMMARY_POLL_INTERVAL_SECONDS,
     IMAGE_MIME_PREFIX,
-    MARKDOWN_MIME_TYPE,
     SUMMARIZATION_ENQUEUE_CLAIM_GRACE_SECONDS,
     TEXT_MIME_PREFIX,
 )
@@ -205,6 +173,37 @@ from chat.vercel_ai_sdk.core import events_v4, events_v5
 from chat.vercel_ai_sdk.encoder import CURRENT_EVENT_ENCODER_VERSION, EventEncoder
 from chat.vercel_ai_sdk.encoder.encoder import DONE_FRAME
 from chat.vercel_ai_sdk.encoder.v4_to_v5 import V4ToV5Translator
+from langfuse import get_client, propagate_attributes
+from pydantic_ai import Agent, InstrumentationSettings, RunContext, RunUsage
+from pydantic_ai.capabilities import Instrumentation, ProcessHistory
+from pydantic_ai.exceptions import ModelAPIError, ModelHTTPError
+from pydantic_ai.messages import (
+    BinaryContent,
+    DocumentUrl,
+    FunctionToolCallEvent,
+    FunctionToolResultEvent,
+    ImageUrl,
+    ModelMessage,
+    ModelMessagesTypeAdapter,
+    ModelRequest,
+    ModelResponse,
+    PartDeltaEvent,
+    PartStartEvent,
+    RetryPromptPart,
+    TextPart,
+    TextPartDelta,
+    ThinkingPart,
+    ThinkingPartDelta,
+    ToolCallPart,
+    ToolCallPartDelta,
+    ToolReturn,
+    ToolReturnPart,
+    UserPromptPart,
+)
+from pydantic_ai.models import Model, infer_model_profile
+
+from core.analytics import acapture_event
+from core.feature_flags.helpers import is_feature_enabled
 
 # Keep at the top of the file to avoid mocking issues
 document_store_backend = import_string(settings.RAG_DOCUMENT_SEARCH_BACKEND)
@@ -651,6 +650,38 @@ class AIAgentService:  # pylint: disable=too-many-instance-attributes
     # Core agent runner
     # --------------------------------------------------------------------- #
 
+    async def _refresh_approved_media(self, history, input_images):
+        """Refresh model URLs only for the conversation’s scanned attachments."""
+        history_content = (
+            content
+            for message in history
+            if isinstance(message, ModelRequest)
+            for part in message.parts
+            if isinstance(part, UserPromptPart)
+            if not isinstance(part.content, str)
+            for content in part.content
+        )
+        local_keys = {
+            key
+            for content in (*input_images, *history_content)
+            if (key := local_media_key(content)) is not None
+        }
+        ready_media = (
+            {
+                key: content_type
+                async for key, content_type in self.conversation.attachments.filter(
+                    key__in=local_keys,
+                    upload_state=models.AttachmentStatus.READY,
+                ).values_list("key", "content_type")
+            }
+            if local_keys
+            else {}
+        )
+        if local_keys:
+            history = update_history_local_urls(self.conversation, history, ready_media=ready_media)
+
+        return history, ready_media
+
     async def _prepare_agent_run(
         self, messages: List[UIMessage]
     ) -> Tuple[str, List, List, Dict[str, str], Dict[str, Union[int, float]], List, bool]:
@@ -678,9 +709,8 @@ class AIAgentService:  # pylint: disable=too-many-instance-attributes
             conversation has its own (non-project) text attachments
         """
         history = ModelMessagesTypeAdapter.validate_python(self.conversation.pydantic_messages)
-        history = update_history_local_urls(
-            self.conversation, history
-        )  # presign URLs for local images
+        user_prompt, input_images, input_documents = self._prepare_prompt(messages[-1])
+        history, ready_media = await self._refresh_approved_media(history, input_images)
 
         model = self.conversation_agent.model
         if isinstance(model, Model):
@@ -689,8 +719,6 @@ class AIAgentService:  # pylint: disable=too-many-instance-attributes
             model_supports_thinking = infer_model_profile(model).get("supports_thinking")
         if not model_supports_thinking:
             history = _strip_thinking_parts(history)
-
-        user_prompt, input_images, input_documents = self._prepare_prompt(messages[-1])
 
         # If the resolved model can't accept images, the model still receives them
         # but ignores them (these endpoints tolerate image parts), and we instruct
@@ -739,7 +767,10 @@ class AIAgentService:  # pylint: disable=too-many-instance-attributes
         if input_images:
             # presign URLs for local images
             input_images = update_local_urls(
-                self.conversation, input_images, updated_url=image_actions.rewrite
+                self.conversation,
+                input_images,
+                updated_url=image_actions.rewrite,
+                ready_media=ready_media,
             )
 
         # Pin every project image to the prompt so vision-capable models see them
@@ -1104,23 +1135,6 @@ class AIAgentService:  # pylint: disable=too-many-instance-attributes
                 # Once an End node is reached, the agent run is complete
                 self._handle_end_node(state)
 
-    async def _fetch_document_data(
-        self, document: "BinaryContent | DocumentUrl"
-    ) -> tuple[str | None, bytes]:
-        """Return (storage_key, raw_bytes). key is None for BinaryContent inlines."""
-        if isinstance(document, DocumentUrl):
-            if not document.url.startswith(DOCUMENT_URL_PREFIX):
-                raise ValueError("External document URL are not accepted yet.")
-            key = document.url[len(DOCUMENT_URL_PREFIX) :]
-
-            def _read():
-                """Read the document's raw bytes from object storage."""
-                with default_storage.open(key, "rb") as file:
-                    return file.read()
-
-            return key, await asyncio.to_thread(_read)
-        return None, document.data
-
     async def _parse_input_documents(self, documents: List[BinaryContent | DocumentUrl]):
         """
         Parse and store input documents in the conversation's document store.
@@ -1154,19 +1168,49 @@ class AIAgentService:  # pylint: disable=too-many-instance-attributes
             ValueError: If a document is inline BinaryContent (unsupported)
         """
 
-        # Early external document URL rejection
-        if any(
-            not document.url.startswith(DOCUMENT_URL_PREFIX)
-            for document in documents
-            if isinstance(document, DocumentUrl)
-        ):
-            raise ValueError("External document URL are not accepted yet.")
-        if any(
-            not document.url.startswith(f"{DOCUMENT_URL_PREFIX}{self.conversation.pk}/")
-            for document in documents
-            if isinstance(document, DocumentUrl)
-        ):
-            raise ValueError("Document URL does not belong to the conversation.")
+        keys = {}
+        for document in documents:
+            if not isinstance(document, DocumentUrl):
+                raise ValueError("Inline document content is not supported for parsing.")
+            if not document.url.startswith(DOCUMENT_URL_PREFIX):
+                raise ValueError("External document URL are not accepted yet.")
+            if not document.url.startswith(f"{DOCUMENT_URL_PREFIX}{self.conversation.pk}/"):
+                raise ValueError("Document URL does not belong to the conversation.")
+            keys[document.url.removeprefix(DOCUMENT_URL_PREFIX)] = None
+
+        if keys:
+            async with self._claim_document_batch(len(keys)):
+                await self._index_approved_documents(keys)
+
+    @asynccontextmanager
+    async def _claim_document_batch(self, count):
+        key = f"conversation-attachment-index:{self.conversation.pk}"
+        token = str(uuid.uuid4())
+        timeout = settings.DOCUMENT_PARSE_RESULT_TIMEOUT_SECONDS
+        deadline = time.monotonic() + timeout
+        while not await cache.aadd(key, token, timeout=timeout * count + 60):
+            if time.monotonic() >= deadline:
+                raise TimeoutError("Conversation attachments are still being processed.")
+            await asyncio.sleep(0.25)
+        try:
+            yield
+        finally:
+            if await cache.aget(key) == token:
+                await cache.adelete(key)
+
+    async def _index_approved_documents(self, keys):
+        await self.conversation.arefresh_from_db(fields=["collection_id", "index_state"])
+        existing_collection = self.conversation.collection_id
+        attachments = {
+            attachment.key: attachment
+            async for attachment in self.conversation.attachments.filter(
+                Q(conversion_from__isnull=True) | Q(conversion_from=""),
+                key__in=keys,
+                upload_state=models.AttachmentStatus.READY,
+            ).exclude(content_type__startswith=IMAGE_MIME_PREFIX)
+        }
+        if attachments.keys() != keys.keys():
+            raise ValueError("An attachment is not ready for processing.")
 
         document_store = document_store_backend(self.conversation.collection_id)
         if not document_store.collection_id:
@@ -1178,18 +1222,11 @@ class AIAgentService:  # pylint: disable=too-many-instance-attributes
             await self.conversation.asave(update_fields=["collection_id", "updated_at"])
 
         any_indexed = False
-        for document in documents:
-            if not isinstance(document, DocumentUrl):
-                # Inline document bytes (BinaryContent) are not produced by the
-                # chat UI, which always uploads to storage first. Only a stored
-                # document can be parsed off-process by the Celery task, which
-                # reads the file from storage by key.
-                raise ValueError("Inline document content is not supported for parsing.")
-
-            # Extract the storage key; the guard above already asserted every
-            # DocumentUrl belongs to this conversation.
-            key = document.url[len(DOCUMENT_URL_PREFIX) :]
-
+        for key in keys:
+            attachment = attachments[key]
+            if existing_collection and attachment.rag_document_id:
+                any_indexed = True
+                continue
             # Offload parse + RAG store to a Celery worker so the heavy,
             # hostile-input-exposed work runs off the request process and under
             # the task time limits. The turn blocks on the result (UX unchanged):
@@ -1201,9 +1238,9 @@ class AIAgentService:  # pylint: disable=too-many-instance-attributes
             async_result = await asyncio.to_thread(
                 parse_and_store_conversation_document_task.delay,
                 self.conversation.collection_id,
-                key,
-                document.identifier,
-                document.media_type,
+                attachment.key,
+                attachment.file_name,
+                attachment.content_type,
                 self.user.sub,
             )
             try:
@@ -1229,22 +1266,12 @@ class AIAgentService:  # pylint: disable=too-many-instance-attributes
             # Persist the backend-side document id on the original attachment row.
             if rag_document_id:
                 any_indexed = True
-                await models.ChatConversationAttachment.objects.filter(
-                    conversation_id=self.conversation.pk, key=key
-                ).aupdate(rag_document_id=rag_document_id, is_indexed=True)
+                attachment.rag_document_id = rag_document_id
+                attachment.is_indexed = True
+                await attachment.asave(update_fields=["rag_document_id", "is_indexed"])
 
-            if not document.media_type.startswith(TEXT_MIME_PREFIX):
-                md_attachment = await models.ChatConversationAttachment.objects.acreate(
-                    conversation=self.conversation,
-                    uploaded_by=self.user,
-                    key=key,
-                    file_name=f"{document.identifier}.md",
-                    content_type=MARKDOWN_MIME_TYPE,
-                    conversion_from=key,
-                )
-                default_storage.save(md_attachment.key, BytesIO(parsed_content.encode("utf8")))
-                md_attachment.upload_state = models.AttachmentStatus.READY
-                await md_attachment.asave(update_fields=["upload_state", "updated_at"])
+            if not attachment.content_type.startswith(TEXT_MIME_PREFIX):
+                await sync_to_async(write_markdown_companion)(attachment, parsed_content)
 
         if any_indexed:
             self.conversation.index_state = CollectionIndexState.INDEXED
