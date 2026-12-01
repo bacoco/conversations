@@ -5,12 +5,11 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from pydantic_ai.messages import ModelResponse, TextPart
-
 from chat.clients.pydantic_ai import AIAgentService
 from chat.clients.schema import ImagePostRunActions, StreamingState
 from chat.llm_configuration import LLModel
 from chat.vercel_ai_sdk.core import events_v4
+from pydantic_ai.messages import ModelResponse, TextPart
 
 
 def _fake_sync_to_async(fn):
@@ -151,7 +150,7 @@ async def test_finalize_emits_finish_message_with_co2(service, co2_impact):
 
     with (
         patch.object(service, "_agent_stop_streaming", new=AsyncMock()),
-        patch.object(service, "_prepare_update_conversation"),
+        patch.object(service, "_save_turn", new=AsyncMock()),
         patch("chat.clients.pydantic_ai.sync_to_async", side_effect=_fake_sync_to_async),
         patch("chat.clients.pydantic_ai.record_and_compute_cooldown", return_value=0),
     ):

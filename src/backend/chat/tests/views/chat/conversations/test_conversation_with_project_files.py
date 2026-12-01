@@ -14,16 +14,8 @@ from django.utils import timezone
 
 import pytest
 import respx
-from freezegun import freeze_time
-from httpx import Response
-from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart
-from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
-from rest_framework import status
-
-from core.file_upload.enums import AttachmentStatus
-
 from chat.constants import ACCESS_FULL_CONTEXT
-from chat.enums import AttachmentIndexState
+from chat.enums import AttachmentIndexState, CollectionIndexState
 from chat.factories import (
     ChatConversationAttachmentFactory,
     ChatConversationFactory,
@@ -31,6 +23,13 @@ from chat.factories import (
     ChatProjectFactory,
 )
 from chat.llm_configuration import LLModel, LLMProvider
+from freezegun import freeze_time
+from httpx import Response
+from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart
+from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
+from rest_framework import status
+
+from core.file_upload.enums import AttachmentStatus
 
 # transaction=True: same setup as test_conversation_with_document_upload.py
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -291,6 +290,45 @@ def test_post_conversation_inlines_convo_doc_while_project_doc_stays_rag_only(
     assert set(docs_by_title) == {"note.md"}
     assert docs_by_title["note.md"]["access"] == ACCESS_FULL_CONTEXT
     assert "The conversation note says hello." in docs_by_title["note.md"]["content"]
+
+
+def test_reopening_deindexed_chat_keeps_small_attachment_in_context(
+    api_client, mock_ai_agent_service, inlineable_llm_config, monkeypatch
+):
+    conversation = ChatConversationFactory(index_state=CollectionIndexState.DEINDEXED)
+    ChatConversationAttachmentFactory(
+        conversation=conversation,
+        uploaded_by=conversation.owner,
+        file_name="fixture.txt",
+        content_type="text/plain",
+        upload_state=AttachmentStatus.READY,
+    )
+
+    async def read_fixture(attachment):
+        return attachment.file_name, "A short source available after reopening."
+
+    monkeypatch.setattr("chat.document_context_builder.read_attachment_content", read_fixture)
+    received = []
+
+    async def model(_messages, info):
+        received.append(info)
+        yield "Result."
+
+    api_client.force_authenticate(user=conversation.owner)
+    with mock_ai_agent_service(FunctionModel(stream_function=model)):
+        response = api_client.post(
+            f"/api/v1.0/chats/{conversation.pk}/conversation/",
+            data={"messages": [ASK_DOC_MESSAGE]},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_200_OK
+        b"".join(response.streaming_content)
+
+    assert received
+    assert "A short source available after reopening." in received[0].instructions
+    assert "document_search_rag" not in {tool.name for tool in received[0].function_tools}
+    conversation.refresh_from_db()
+    assert conversation.collection_id is None
 
 
 def test_post_conversation_blocked_while_project_file_scanning(api_client):

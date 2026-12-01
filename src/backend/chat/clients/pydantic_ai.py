@@ -89,6 +89,7 @@ from typing import AsyncGenerator, Dict, List, Optional, Tuple, Union
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
+from django.db import transaction
 from django.db.models import Q
 from django.utils.module_loading import import_string
 from django.utils.translation import gettext_lazy as _
@@ -323,6 +324,7 @@ class AIAgentService:  # pylint: disable=too-many-instance-attributes
             user: The authenticated user instance, only used for dynamic feature flags
         """
         self.conversation = conversation
+        self._incoming_message_id: str | None = None
         self.user = user  # authenticated user only
         self.model_hrid = model_hrid or settings.LLM_DEFAULT_MODEL_HRID  # HRID of the model to use
         self.model_configuration = get_model_configuration(self.model_hrid)
@@ -455,12 +457,9 @@ class AIAgentService:  # pylint: disable=too-many-instance-attributes
         In normal flow, _prepare_update_conversation saves both user and assistant
         messages after a successful LLM response. On error that path is never reached,
         so we save the user message here to keep it visible on page reload.
-        Role-based guard prevents double-appending on repeated errors.
+        The stable incoming message ID prevents double-appending on repeated errors.
         """
-        if self.conversation.messages and self.conversation.messages[-1].role == "user":
-            return
-        self.conversation.messages = list(self.conversation.messages) + [user_message]
-        await sync_to_async(self.conversation.save)(update_fields=["messages"])
+        await self._record_user_message(user_message)
 
     @staticmethod
     def _mark_image_attachments_skipped(user_message: UIMessage) -> bool:
@@ -486,13 +485,22 @@ class AIAgentService:  # pylint: disable=too-many-instance-attributes
         the agent's final_output; that path silently drops attachments the agent
         never saw (because we stripped them), losing the filenames the frontend
         needs to render the "image removed" chip. By saving the original message
-        here (with markers already stamped), the rebuild step short-circuits via
-        the "last message is user" guard and the marked version stands.
+        here (with markers already stamped), finalization keeps the existing
+        bubble for that request ID.
         """
-        if self.conversation.messages and self.conversation.messages[-1].role == "user":
+        await self._record_user_message(user_message)
+
+    @sync_to_async
+    @transaction.atomic
+    def _record_user_message(self, user_message):
+        """Append the same request at most once while other turns may be finishing."""
+        self.conversation.refresh_from_db(
+            from_queryset=models.ChatConversation.objects.select_for_update(), fields=["messages"]
+        )
+        if any(message.id == user_message.id for message in self.conversation.messages):
             return
-        self.conversation.messages = list(self.conversation.messages) + [user_message]
-        await sync_to_async(self.conversation.save)(update_fields=["messages"])
+        self.conversation.messages = [*self.conversation.messages, user_message]
+        self.conversation.save(update_fields=["messages"])
 
     def _add_unreadable_images_instruction(self, subject: Optional[str]) -> None:
         """Tell a text-only model an image is present that it cannot read.
@@ -708,6 +716,7 @@ class AIAgentService:  # pylint: disable=too-many-instance-attributes
             - conversation_has_own_documents: Whether this
             conversation has its own (non-project) text attachments
         """
+        self._incoming_message_id = messages[-1].id
         history = ModelMessagesTypeAdapter.validate_python(self.conversation.pydantic_messages)
         user_prompt, input_images, input_documents = self._prepare_prompt(messages[-1])
         history, ready_media = await self._refresh_approved_media(history, input_images)
@@ -1393,6 +1402,14 @@ class AIAgentService:  # pylint: disable=too-many-instance-attributes
         listing = await self._build_documents_listing()
         return render_listing(listing) if listing is not None else ""
 
+    async def _setup_document_support(self, has_own_documents):
+        if await self._check_should_enable_rag(has_own_documents):
+            instruction = await self._build_document_context_instruction()
+            self._setup_rag_tools(document_context_instruction=instruction)
+        elif self._is_document_upload_enabled and has_own_documents:
+            instruction = await self._build_document_context_instruction()
+            self.conversation_agent.instructions(lambda: instruction)
+
     def _setup_rag_tools(self, document_context_instruction: str = "") -> None:
         """Register RAG-related tools and instructions on the conversation agent."""
         add_document_rag_search_tool(self.conversation_agent)
@@ -1705,10 +1722,16 @@ class AIAgentService:  # pylint: disable=too-many-instance-attributes
             return None
         if self.conversation.title_set_by_user_at:
             return None
+        previous_title = self.conversation.title
         title = await self._generate_title()
-        if title:
+        if title and await models.ChatConversation.objects.filter(
+            pk=self.conversation.pk,
+            title_set_by_user_at__isnull=True,
+            title=previous_title,
+        ).aupdate(title=title):
             self.conversation.title = title
-        return title
+            return title
+        return None
 
     def _update_langfuse_trace(self, run_output) -> None:
         """Update the Langfuse trace with the final output, if analytics are enabled."""
@@ -1758,7 +1781,7 @@ class AIAgentService:  # pylint: disable=too-many-instance-attributes
         # folds the conversation's cumulative total into usage["co2_impact"].
         message_co2_impact = usage["co2_impact"]
 
-        await sync_to_async(self._prepare_update_conversation)(
+        await self._save_turn(
             final_output=new_messages,
             usage=usage,
             ui_sources=state.ui_sources,
@@ -1767,8 +1790,6 @@ class AIAgentService:  # pylint: disable=too-many-instance-attributes
         )
 
         generated_title = await self._generate_title_if_needed()
-
-        await sync_to_async(self.conversation.save)()
 
         cooldown_seconds = await sync_to_async(record_and_compute_cooldown)(
             self.user.pk, self.conversation_agent.configuration, request_tokens
@@ -1884,9 +1905,7 @@ class AIAgentService:  # pylint: disable=too-many-instance-attributes
         self._setup_web_search_tool()
         self._setup_web_search(force_web_search)
 
-        if await self._check_should_enable_rag(conversation_has_own_documents):
-            document_context_instruction = await self._build_document_context_instruction()
-            self._setup_rag_tools(document_context_instruction=document_context_instruction)
+        await self._setup_document_support(conversation_has_own_documents)
 
         async with AsyncExitStack() as stack:
             mcp_toolsets = await self._enter_datagouv_toolsets(stack, force_datagouv)
@@ -1956,6 +1975,17 @@ class AIAgentService:  # pylint: disable=too-many-instance-attributes
                     new_content.append(content)
                 part.content = new_content
 
+    @sync_to_async
+    @transaction.atomic
+    def _save_turn(self, **payload):
+        fields = ["messages", "pydantic_messages", "agent_usage"]
+        self.conversation.refresh_from_db(
+            from_queryset=models.ChatConversation.objects.select_for_update(),
+            fields=[*fields, "title", "title_set_by_user_at"],
+        )
+        self._prepare_update_conversation(**payload)
+        self.conversation.save(update_fields=[*fields, "updated_at"])
+
     def _prepare_update_conversation(
         self,
         *,
@@ -2018,13 +2048,26 @@ class AIAgentService:  # pylint: disable=too-many-instance-attributes
 
         self.conversation.agent_usage = usage
 
-        if not (self.conversation.messages and self.conversation.messages[-1].role == "user"):
-            _request_ui_message = model_message_to_ui_message(_merged_final_output_request)
-            # None when the request holds nothing renderable (system prompt or
-            # tool return only): there is no user bubble to rebuild.
-            if _request_ui_message:
-                self.conversation.messages += [_request_ui_message]
-        self.conversation.messages += [_output_ui_message]
+        incoming_message_id = getattr(self, "_incoming_message_id", None)
+        request_index = next(
+            (
+                index
+                for index, message in enumerate(self.conversation.messages)
+                if message.role == "user" and message.id == incoming_message_id
+            ),
+            None,
+        )
+        last_is_user = self.conversation.messages and self.conversation.messages[-1].role == "user"
+        if request_index is not None:
+            self.conversation.messages.insert(request_index + 1, _output_ui_message)
+        else:
+            if incoming_message_id or not last_is_user:
+                request = model_message_to_ui_message(_merged_final_output_request)
+                if request is not None:
+                    if incoming_message_id:
+                        request.id = incoming_message_id
+                    self.conversation.messages.append(request)
+            self.conversation.messages.append(_output_ui_message)
 
         final_output_json = json.loads(
             ModelMessagesTypeAdapter.dump_json(final_output).decode("utf-8")
