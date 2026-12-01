@@ -1,5 +1,7 @@
 """Unit tests for partially updating chat conversations in the chat API view."""
 
+from unittest.mock import patch
+
 import pytest
 from rest_framework import status
 
@@ -7,6 +9,7 @@ from core.factories import UserFactory
 
 from chat.factories import ChatConversationFactory, ChatProjectFactory
 from chat.models import ChatConversation
+from chat.serializers import ChatConversationSerializer
 
 pytestmark = pytest.mark.django_db
 
@@ -26,6 +29,25 @@ def test_partial_update_conversation_title(api_client):
     conversation = ChatConversation.objects.get(id=chat_conversation.pk)
     assert conversation.title == "Updated Title"
     assert conversation.title_set_by_user_at
+
+
+def test_title_update_cannot_restore_a_deleted_conversation(api_client):
+    """A rename based on a stale object must leave the deleted conversation gone."""
+    conversation = ChatConversationFactory()
+    api_client.force_login(conversation.owner)
+    update = ChatConversationSerializer.update
+
+    def delete_before_update(serializer, instance, validated_data):
+        ChatConversation.objects.filter(pk=instance.pk).delete()
+        return update(serializer, instance, validated_data)
+
+    with patch.object(ChatConversationSerializer, "update", delete_before_update):
+        response = api_client.patch(
+            f"/api/v1.0/chats/{conversation.pk}/", {"title": "New title"}, format="json"
+        )
+
+    assert response.status_code == status.HTTP_404_NOT_FOUND
+    assert not ChatConversation.objects.filter(pk=conversation.pk).exists()
 
 
 def test_partial_update_conversation_anonymous(api_client):

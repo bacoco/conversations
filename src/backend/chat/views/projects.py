@@ -72,17 +72,22 @@ class ChatProjectViewSet(viewsets.ModelViewSet):  # pylint: disable=too-many-anc
 
     def perform_update(self, serializer):
         """Update the project, then report it."""
-        project = serializer.save()
+        with transaction.atomic():
+            serializer.instance = self._get_project_for_update(serializer.instance.pk)
+            project = serializer.save()
         self._capture("project_updated", project)
+
+    def _get_project_for_update(self, pk):
+        return get_object_or_404(
+            models.ChatProject.objects.select_for_update(),
+            pk=pk,
+            owner=self.request.user,
+        )
 
     @transaction.atomic
     def perform_destroy(self, instance):
         """Lock the project against new conversations and clear its data on commit."""
-        instance = get_object_or_404(
-            models.ChatProject.objects.select_for_update(),
-            pk=instance.pk,
-            owner=self.request.user,
-        )
+        instance = self._get_project_for_update(instance.pk)
         conversations = instance.conversations.all()
         collection_ids = [
             instance.collection_id,

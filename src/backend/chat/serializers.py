@@ -5,6 +5,7 @@ from urllib.parse import quote
 
 from django.conf import settings
 from django.db import transaction
+from django.shortcuts import get_object_or_404
 from django.utils import timezone
 
 from chat import models
@@ -108,12 +109,18 @@ class ChatConversationSerializer(serializers.ModelSerializer):
                 )
             return super().create(validated_data)
 
+    @transaction.atomic
     def update(self, instance, validated_data):
         # Project is immutable after creation — no moving or detaching
         if "project" in validated_data:
             raise serializers.ValidationError(
                 {"project": "This field can only be set at creation time."}
             )
+        instance = get_object_or_404(
+            models.ChatConversation.objects.select_for_update(),
+            pk=instance.pk,
+            owner_id=instance.owner_id,
+        )
         # If title is being changed, mark it as user-set
         if "title" in validated_data and validated_data["title"] != instance.title:
             instance.title_set_by_user_at = timezone.now()
