@@ -225,6 +225,109 @@ describe('the coach, step by step', () => {
     expect(thread().at(-1)).toMatchObject({ kind: 'counsel' });
   });
 
+  it('asks again if another draft replaced the text that was approved', async () => {
+    const first = 'Écris à premier@example.test.';
+    const second = 'Écris à second@example.test.';
+    usePromptToolkitStore.setState({ chatInput: first });
+    const fetchMock = vi
+      .spyOn(global, 'fetch')
+      .mockResolvedValue(completion(ADVICE));
+    const { result } = renderHook(() => useNestorChat('French'));
+    act(() => result.current.runBar('improve'));
+    const firstWarning = thread().at(-1)!;
+    expect(firstWarning.kind).toBe('sensitive');
+
+    act(() => usePromptToolkitStore.setState({ chatInput: second }));
+    act(() => result.current.runRound(firstWarning.id, { id: 'send-anyway' }));
+    expect(fetchMock).not.toHaveBeenCalled();
+    const secondWarning = thread().at(-1)!;
+    expect(secondWarning).toMatchObject({
+      kind: 'sensitive',
+      kinds: ['email'],
+    });
+    expect(secondWarning.id).not.toBe(firstWarning.id);
+
+    await act(async () => {
+      result.current.runRound(secondWarning.id, { id: 'send-anyway' });
+      await settle();
+    });
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(fetchMock.mock.calls[0][1]?.body).toContain(second);
+    expect(fetchMock.mock.calls[0][1]?.body).not.toContain(first);
+  });
+
+  it('does not send a different clean draft when a previous warning is confirmed', () => {
+    usePromptToolkitStore.setState({
+      chatInput: 'Écris à premier@example.test.',
+    });
+    const fetchMock = vi
+      .spyOn(global, 'fetch')
+      .mockResolvedValue(completion(ADVICE));
+    const { result } = renderHook(() => useNestorChat('French'));
+    act(() => result.current.runBar('improve'));
+    const warning = thread().at(-1)!;
+
+    act(() =>
+      usePromptToolkitStore.setState({
+        chatInput: 'Rédige un rappel général.',
+      }),
+    );
+    act(() => result.current.runRound(warning.id, { id: 'send-anyway' }));
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it.each(['conversation', 'prompt', 'done'] as const)(
+    'checks personal data in the %s actually passed to the coach',
+    async (source) => {
+      const address = 'témoin@example.test';
+      for (let index = 0; index < 5; index += 1) {
+        useNestorChatStore
+          .getState()
+          .post('c1', { kind: 'reply', text: `Étape ${index}.` });
+      }
+      if (source === 'conversation') {
+        useMainConversationStore.setState({
+          turns: [{ role: 'assistant', text: `Écrivez à ${address}.` }],
+        });
+      } else if (source === 'prompt') {
+        useNestorChatStore.getState().post('c1', {
+          kind: 'reply',
+          text: 'Voici un exemple.',
+          prompt: `Écrivez à ${address}.`,
+        });
+      } else {
+        useNestorChatStore.getState().post('c1', {
+          kind: 'counsel',
+          draft: field,
+          advice: {
+            ...ADVICE,
+            tips: [{ ...ADVICE.tips[0], text: `Écrivez à ${address}.` }],
+          },
+        });
+      }
+      const fetchMock = vi
+        .spyOn(global, 'fetch')
+        .mockResolvedValue(completion({ message: 'Je peux vous aider.' }));
+      const { result } = renderHook(() => useNestorChat('French'));
+      act(() =>
+        result.current.askNestor(
+          'Quel est le meilleur point de départ ?',
+          'keyboard',
+        ),
+      );
+      expect(fetchMock).not.toHaveBeenCalled();
+      const warning = thread().at(-1)!;
+      expect(warning).toMatchObject({ kind: 'sensitive', kinds: ['email'] });
+
+      await act(async () => {
+        result.current.runRound(warning.id, { id: 'send-anyway' });
+        await settle();
+      });
+      expect(fetchMock).toHaveBeenCalledOnce();
+      expect(fetchMock.mock.calls[0][1]?.body).toContain(address);
+    },
+  );
+
   it('« Réessayer » after failed versions writes the versions again', async () => {
     const id = useNestorChatStore.getState().post('c1', {
       kind: 'counsel',

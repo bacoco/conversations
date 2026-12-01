@@ -110,7 +110,7 @@ export type RetryStep =
   | { kind: 'task'; task: string };
 
 /** What waits for the user's word when personal data was found. */
-export type Pending = { bar: BarAction } | { ask: true };
+export type Pending = { bar: BarAction } | { ask: true; extra?: string };
 
 /** A line of the grid, said in how many of the session's requests. */
 export interface PartProgress {

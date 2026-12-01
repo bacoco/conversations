@@ -3,9 +3,11 @@ import { useTranslation } from 'react-i18next';
 
 import {
   CoachFollowUp,
+  ConversationContextTurn,
   NextGroup,
   coachThreadNote,
   coachThreadReply,
+  formatConversationContext,
   reviewSession,
 } from '../coach/coachApi';
 import { detectSensitiveData } from '../coach/sensitiveData';
@@ -129,7 +131,9 @@ const roundSource = (messages: NestorMessage[]) => {
 /** Nestor's last steps in a few words: what he knows he has done. */
 const doneSteps = (messages: NestorMessage[]) =>
   messages
-    .filter((message) => message.kind !== 'user' && message.kind !== 'request')
+    .filter(
+      (message) => !['user', 'request', 'sensitive'].includes(message.kind),
+    )
     .slice(-5)
     .map((message) => {
       switch (message.kind) {
@@ -200,10 +204,12 @@ export const useNestorChat = (language: string) => {
   const [busy, setBusy] = useState<BusyKind | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
   const controllerRef = useRef<AbortController | null>(null);
+  const warningRef = useRef<{ id: string; scope: string } | null>(null);
   const questions = useMemo(() => questionState(messages), [messages]);
 
   // A thread belongs to one conversation: a call in flight stops.
   useEffect(() => {
+    warningRef.current = null;
     controllerRef.current?.abort();
     setBusy(null);
   }, [key]);
@@ -256,29 +262,22 @@ export const useNestorChat = (language: string) => {
 
   const draftNow = () => usePromptToolkitStore.getState().chatInput.trim();
 
-  /** « Continuer quand même »: the next step goes, personal data or not. */
-  const allowOnceRef = useRef(false);
-
-  /**
-   * Personal data (a social security number, an IBAN…): Nestor sends
-   * nothing before the user decides. True when it stopped.
-   */
   const stopForData = useCallback(
-    (text: string, pending: Pending) => {
-      const kinds = detectSensitiveData(text);
-      if (!kinds.length) return false;
-      if (allowOnceRef.current) {
-        allowOnceRef.current = false;
-        return false;
-      }
-      post({ kind: 'sensitive', kinds, pending }, [
+    (outgoing: string[], pending: Pending, approval?: string) => {
+      const scope = JSON.stringify([key, pending, outgoing]);
+      if (approval === scope) return false;
+      const kinds = [...new Set(outgoing.flatMap(detectSensitiveData))];
+      if (!kinds.length) return approval !== undefined;
+      const id = post({ kind: 'sensitive', kinds, pending }, [
         { id: 'remove-sensitive', primary: true },
         { id: 'send-anyway' },
         { id: 'say' },
       ]);
+      // The exact source text stays in memory; the thread stores only the warning.
+      warningRef.current = { id, scope };
       return true;
     },
-    [post],
+    [key, post],
   );
 
   /**
@@ -345,13 +344,16 @@ export const useNestorChat = (language: string) => {
    * a question; the text comes after, when the user asks for it.
    */
   const runCounsel = useCallback(
-    (draft: string) => {
+    (
+      draft: string,
+      conversation = useMainConversationStore.getState().turns,
+    ) => {
       void run('improve', 'improve', async (signal, say) => {
         const advice = await adviseRequest(
           draft,
           language,
           signal,
-          useMainConversationStore.getState().turns,
+          conversation,
           useCoachPrefsStore.getState().knownParts,
         );
         say({ kind: 'counsel', draft, advice }, [
@@ -382,29 +384,26 @@ export const useNestorChat = (language: string) => {
     [language, reward, run],
   );
 
-  const runAnalyse = useCallback(() => {
-    const draft = draftNow();
-    void run('analyse', 'analyse', async (signal, say) => {
-      const check = await checkRequest(
-        draft,
-        language,
-        signal,
-        useMainConversationStore.getState().turns,
-      );
-      say(
-        { kind: 'analysis', draft, check },
-        check.missing.length
-          ? [
-              { id: 'complete', primary: true },
-              { id: 'create-without' },
-              { id: 'say' },
-            ]
-          : [{ id: 'say' }],
-      );
-      reward('analysis');
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [language, post, reward, run]);
+  const runAnalyse = useCallback(
+    (draft: string, conversation: ConversationContextTurn[]) => {
+      void run('analyse', 'analyse', async (signal, say) => {
+        const check = await checkRequest(draft, language, signal, conversation);
+        say(
+          { kind: 'analysis', draft, check },
+          check.missing.length
+            ? [
+                { id: 'complete', primary: true },
+                { id: 'create-without' },
+                { id: 'say' },
+              ]
+            : [{ id: 'say' }],
+        );
+        reward('analysis');
+      });
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    },
+    [language, post, reward, run],
+  );
 
   const runReview = useCallback(() => {
     const { turns, latestCompletedAssistantMessageId } =
@@ -496,7 +495,7 @@ export const useNestorChat = (language: string) => {
 
   const runBar = useCallback(
     /** From words said to Nestor: the words already show, no echo. */
-    (bar: BarAction, fromWords = false) => {
+    (bar: BarAction, fromWords = false, approval?: string) => {
       // The coach used during a case: the case waits, « Reprendre ».
       if (bar !== 'ask') useTrainerStore.getState().pause();
       // An empty field just after a request was sent: that request comes
@@ -559,31 +558,38 @@ export const useNestorChat = (language: string) => {
         }
         return;
       }
-      // Nothing personal leaves before the user decides.
-      if (
-        (bar === 'analyse' || bar === 'improve') &&
-        stopForData(draftNow(), { bar })
-      ) {
-        return;
-      }
-      const resume: Round[] = decision.resumeQuestions
-        ? [{ id: 'resume-questions' }]
-        : [];
-      // During the questions, a snapshot: what was answered so far.
+      const draft = draftNow();
+      const conversation = useMainConversationStore.getState().turns;
       const open = questionState(all);
-      if (bar === 'analyse') runAnalyse();
+      if (bar === 'analyse' || bar === 'improve') {
+        const details =
+          bar === 'improve' && open.current
+            ? [
+                ...open.answers.flatMap(({ question, answer }) => [
+                  question,
+                  answer,
+                ]),
+                ...open.skipped,
+              ]
+            : [
+                formatConversationContext(
+                  bar === 'analyse' ? conversation.slice(-4) : conversation,
+                ),
+              ];
+        if (stopForData([draft, ...details], { bar }, approval)) return;
+      }
+      if (bar === 'analyse') runAnalyse(draft, conversation);
       if (bar === 'improve') {
         if (open.current) {
+          const resume: Round[] = decision.resumeQuestions
+            ? [{ id: 'resume-questions' }]
+            : [];
           writeAndPost(
-            {
-              draft: draftNow(),
-              answers: open.answers,
-              skipped: open.skipped,
-            },
+            { draft, answers: open.answers, skipped: open.skipped },
             resume,
           );
         } else {
-          runCounsel(draftNow());
+          runCounsel(draft, conversation);
         }
       }
       if (bar === 'review') runReview();
@@ -658,18 +664,20 @@ export const useNestorChat = (language: string) => {
    * get « Vous parlez de quoi ? »; anything else gets a coach's answer.
    */
   const replyAsCoach = useCallback(
-    (extra?: string) => {
+    (extra?: string, approval?: string) => {
       const all = messagesOf(store().chats, key);
       const history = coachHistory(all, extra);
-      const outgoing = [draftNow(), ...history.map((turn) => turn.text)];
-      if (stopForData(outgoing.join('\n'), { ask: true })) return;
+      const input = { history, draft: draftNow(), done: doneSteps(all) };
+      const conversation = useMainConversationStore.getState().turns;
+      const outgoing = [
+        input.draft,
+        ...history.flatMap(({ text, prompt }) => [text, prompt ?? '']),
+        ...input.done,
+        formatConversationContext(conversation),
+      ];
+      if (stopForData(outgoing, { ask: true, extra }, approval)) return;
       void run('reply', 'ask', async (signal, say) => {
-        const reply = await coachChat(
-          { history, draft: draftNow(), done: doneSteps(all) },
-          language,
-          signal,
-          useMainConversationStore.getState().turns,
-        );
+        const reply = await coachChat(input, language, signal, conversation);
         if (reply.action === 'clarify') {
           say({ kind: 'reply', text: reply.text }, [
             { id: 'clarify-request' },
@@ -887,10 +895,15 @@ export const useNestorChat = (language: string) => {
           focusAssistantField();
           break;
         case 'send-anyway':
-          if (message.kind === 'sensitive') {
-            allowOnceRef.current = true;
-            if ('bar' in message.pending) runBar(message.pending.bar, true);
-            else replyAsCoach();
+          if (
+            message.kind === 'sensitive' &&
+            warningRef.current?.id === messageId
+          ) {
+            const { scope } = warningRef.current;
+            warningRef.current = null;
+            if ('bar' in message.pending)
+              runBar(message.pending.bar, true, scope);
+            else replyAsCoach(message.pending.extra, scope);
           }
           break;
         case 'clarify-request':
@@ -1142,6 +1155,7 @@ export const useNestorChat = (language: string) => {
   );
 
   const clear = useCallback(() => {
+    warningRef.current = null;
     controllerRef.current?.abort();
     setBusy(null);
     const { latestCompletedAssistantMessageId } =
