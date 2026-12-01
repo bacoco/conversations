@@ -18,8 +18,7 @@ const env = import.meta.env as Record<string, string | undefined>;
 export const COACH_COMPLETIONS_URL =
   env.VITE_PROMPT_COACH_URL ?? '/albert/v1/chat/completions';
 export const PROMPT_TOOLKIT_ENABLED = COACH_COMPLETIONS_URL !== '';
-export const COACH_MODEL =
-  env.VITE_PROMPT_COACH_MODEL || 'openweight-medium';
+export const COACH_MODEL = env.VITE_PROMPT_COACH_MODEL || 'openweight-medium';
 
 export const COMPETENCIES = [
   'task',
