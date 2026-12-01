@@ -1,4 +1,4 @@
-import type { Locator, Page } from '@playwright/test';
+import type { APIRequestContext, Locator, Page } from '@playwright/test';
 import { expect } from '@playwright/test';
 
 import packageJson from '../../package.json';
@@ -17,7 +17,7 @@ export const CONFIG = {
   FRONTEND_DOCUMENTATION_URL: null,
   FRONTEND_CSS_URL: null,
   FRONTEND_HOMEPAGE_FEATURE_ENABLED: true,
-  FRONTEND_SILENT_LOGIN_ENABLED: true,
+  FRONTEND_SILENT_LOGIN_ENABLED: false,
   FRONTEND_THEME: null,
   MEDIA_BASE_URL: 'http://localhost:8083',
   LANGUAGES: [
@@ -112,10 +112,39 @@ export const randomName = (name: string, browserName: string, length: number) =>
     return `${browserName}-${Math.floor(Math.random() * 10000)}-${index}-${name}`;
   });
 
+export const clearTestProjects = async (
+  request: APIRequestContext,
+  browserName: string,
+) => {
+  const response = await request.get('/api/v1.0/projects/', {
+    params: { title: `${browserName}-`, page_size: 200 },
+  });
+  await expect(response).toBeOK();
+
+  const { cookies } = await request.storageState();
+  const csrfToken = cookies.find(({ name }) => name === 'csrftoken');
+  if (!csrfToken) {
+    throw new Error('Project cleanup requires the test user’s CSRF cookie');
+  }
+
+  const body = (await response.json()) as {
+    results: Array<{ id: string; title: string }>;
+  };
+  const prefix = new RegExp(`^${browserName}-\\d+-\\d+-`);
+  for (const project of body.results.filter(({ title }) =>
+    prefix.test(title),
+  )) {
+    const deleted = await request.delete(`/api/v1.0/projects/${project.id}/`, {
+      headers: { 'X-CSRFToken': csrfToken.value },
+    });
+    await expect(deleted).toBeOK();
+  }
+};
+
 export const expectLoginPage = async (page: Page) =>
   await expect(
     page.getByRole('heading', { name: 'Your sovereign AI assistant' }),
-  ).toBeVisible();
+  ).toBeVisible({ timeout: 15_000 });
 
 export const headerUserMenuTrigger = (page: Page) =>
   page.locator('header').locator('.user-menu__button');

@@ -40,10 +40,11 @@ export default defineConfig({
     reuseExistingServer: true,
   },
   globalSetup: require.resolve('./__tests__/app-conversations/auth.setup'),
-  /* Configure projects for major browsers */
+  /* Tests in each browser share a user and modify its saved preferences. */
   projects: [
     {
       name: 'chromium',
+      workers: 1,
       use: {
         ...devices['Desktop Chrome'],
         locale: 'en-US',
@@ -56,6 +57,7 @@ export default defineConfig({
     },
     {
       name: 'webkit',
+      workers: 1,
       use: {
         ...devices['Desktop Safari'],
         locale: 'en-US',
@@ -65,6 +67,7 @@ export default defineConfig({
     },
     {
       name: 'firefox',
+      workers: 1,
       use: {
         ...devices['Desktop Firefox'],
         locale: 'en-US',

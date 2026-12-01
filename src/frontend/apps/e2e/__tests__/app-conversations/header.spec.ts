@@ -91,6 +91,9 @@ test.describe('Header', () => {
       .getByRole('textbox', { name: 'Enter your message or a' })
       .fill(prompt);
     await page.keyboard.press('Enter');
+    await expect(
+      page.getByRole('link', { name: prompt, exact: true }),
+    ).toBeVisible({ timeout: 15_000 });
 
     const header = page.locator('header').first();
     await header.getByRole('button', { name: 'Close the left panel' }).click();

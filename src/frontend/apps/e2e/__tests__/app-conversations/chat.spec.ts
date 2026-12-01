@@ -55,12 +55,12 @@ test.describe('Chat page', () => {
 
     await page.keyboard.press('Enter');
 
+    const messageContent = page.getByTestId('assistant-message-content');
+    await expect(messageContent).toBeVisible({ timeout: 15_000 });
+    await expect(messageContent).not.toBeEmpty();
+
     const copyButton = page.getByRole('button', { name: 'Copy' });
     await expect(copyButton).toBeVisible();
-
-    const messageContent = page.getByTestId('assistant-message-content');
-    await expect(messageContent).toBeVisible();
-    await expect(messageContent).not.toBeEmpty();
 
     // Check history (link shows conversation title only, no icon label)
     const chatHistoryLink = page

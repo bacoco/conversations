@@ -1,4 +1,7 @@
 # For the CI job test-e2e
+# The browser suite signs in from the homepage with separate test accounts.
+FRONTEND_SILENT_LOGIN_ENABLED=False
+
 BURST_THROTTLE_RATES="200/minute"
 SUSTAINED_THROTTLE_RATES="200/hour"
 
