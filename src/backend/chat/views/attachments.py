@@ -14,12 +14,6 @@ from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
 import magic
-from chat import models, serializers
-from chat.constants import IMAGE_MIME_PREFIX
-from chat.enums import AttachmentIndexState
-from chat.project_attachment_lifecycle import delete_project_attachment
-from chat.tasks import index_project_attachment_task
-from chat.views.helpers import _bulk_delete_s3_blobs
 from lasuite.malware_detection import malware_detection
 from rest_framework import decorators, mixins, permissions, status, viewsets
 from rest_framework.exceptions import ValidationError
@@ -31,6 +25,13 @@ from core.file_upload import enums
 from core.file_upload.enums import AttachmentStatus
 from core.file_upload.mixins import AttachmentMixin
 from core.file_upload.serializers import FileUploadSerializer
+
+from chat import models, serializers
+from chat.constants import IMAGE_MIME_PREFIX
+from chat.enums import AttachmentIndexState
+from chat.project_attachment_lifecycle import delete_project_attachment
+from chat.tasks import index_project_attachment_task
+from chat.views.helpers import _bulk_delete_s3_blobs
 
 logger = logging.getLogger(__name__)
 

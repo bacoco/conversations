@@ -7,6 +7,13 @@ from urllib.parse import urljoin
 import pytest
 import respx
 from asgiref.sync import sync_to_async
+from httpx import Response
+from pydantic_ai import Agent, RunContext
+from pydantic_ai.exceptions import ModelRetry
+from pydantic_ai.usage import RunUsage
+
+from core.file_upload.enums import AttachmentStatus
+
 from chat.clients.schema import ContextDeps
 from chat.factories import (
     ChatConversationAttachmentFactory,
@@ -16,12 +23,6 @@ from chat.factories import (
     UserFactory,
 )
 from chat.tools.document_search_rag import add_document_rag_search_tool
-from httpx import Response
-from pydantic_ai import Agent, RunContext
-from pydantic_ai.exceptions import ModelRetry
-from pydantic_ai.usage import RunUsage
-
-from core.file_upload.enums import AttachmentStatus
 
 # transaction=True is required so writes done via sync_to_async (which run on
 # threadpool connections distinct from the test's wrapping transaction) commit

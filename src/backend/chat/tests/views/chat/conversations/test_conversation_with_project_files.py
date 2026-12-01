@@ -14,6 +14,14 @@ from django.utils import timezone
 
 import pytest
 import respx
+from freezegun import freeze_time
+from httpx import Response
+from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart
+from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
+from rest_framework import status
+
+from core.file_upload.enums import AttachmentStatus
+
 from chat.constants import ACCESS_FULL_CONTEXT
 from chat.enums import AttachmentIndexState, CollectionIndexState
 from chat.factories import (
@@ -23,13 +31,6 @@ from chat.factories import (
     ChatProjectFactory,
 )
 from chat.llm_configuration import LLModel, LLMProvider
-from freezegun import freeze_time
-from httpx import Response
-from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart
-from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
-from rest_framework import status
-
-from core.file_upload.enums import AttachmentStatus
 
 # transaction=True: same setup as test_conversation_with_document_upload.py
 pytestmark = pytest.mark.django_db(transaction=True)

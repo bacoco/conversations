@@ -9,12 +9,13 @@ from django.core.files.storage import default_storage
 import pytest
 from asgiref.sync import sync_to_async
 from celery.exceptions import TimeoutError as CeleryTimeoutError
-from chat.clients.pydantic_ai import DOCUMENT_URL_PREFIX, AIAgentService
-from chat.enums import CollectionIndexState
-from chat.factories import ChatConversationAttachmentFactory, ChatConversationFactory
 from pydantic_ai.messages import DocumentUrl
 
 from core.file_upload.enums import AttachmentStatus
+
+from chat.clients.pydantic_ai import DOCUMENT_URL_PREFIX, AIAgentService
+from chat.enums import CollectionIndexState
+from chat.factories import ChatConversationAttachmentFactory, ChatConversationFactory
 
 pytestmark = pytest.mark.django_db(transaction=True)
 

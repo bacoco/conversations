@@ -32,11 +32,12 @@ from django.utils import timezone
 from django.utils.module_loading import import_string
 
 import httpx
+
+from core.file_upload.enums import AttachmentStatus
+
 from chat.constants import IMAGE_MIME_PREFIX, MARKDOWN_MIME_TYPE, TEXT_MIME_PREFIX
 from chat.enums import AttachmentIndexState
 from chat.models import ChatConversationAttachment, ChatProject
-
-from core.file_upload.enums import AttachmentStatus
 
 logger = logging.getLogger(__name__)
 

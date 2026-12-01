@@ -6,11 +6,12 @@ from django.utils import timezone
 
 import pytest
 from asgiref.sync import sync_to_async
+from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart, UserPromptPart
+
 from chat.clients.pydantic_ai import AIAgentService
 from chat.clients.schema import ImagePostRunActions, StreamingState
 from chat.factories import ChatConversationFactory
 from chat.models import ChatConversation
-from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart, UserPromptPart
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.django_db(transaction=True)]
 

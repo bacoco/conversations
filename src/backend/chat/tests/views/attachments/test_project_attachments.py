@@ -11,12 +11,13 @@ from django.test import override_settings
 import httpx
 import pytest
 import respx
-from chat import factories, malware_detection, models
-from chat.enums import AttachmentIndexState
-from chat.tests.conftest import PIXEL_PNG
 from rest_framework import status as http_status
 
 from core.file_upload.enums import AttachmentStatus, FileUploadMode
+
+from chat import factories, malware_detection, models
+from chat.enums import AttachmentIndexState
+from chat.tests.conftest import PIXEL_PNG
 
 pytestmark = pytest.mark.django_db
 

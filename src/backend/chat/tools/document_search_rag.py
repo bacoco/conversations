@@ -4,17 +4,18 @@ from django.conf import settings
 from django.db.models import Q
 from django.utils.module_loading import import_string
 
+from pydantic_ai import Agent, RunContext, RunUsage
+from pydantic_ai.exceptions import ModelRetry
+from pydantic_ai.messages import ToolReturn
+
+from core.file_upload.enums import AttachmentStatus
+
 from chat.constants import TEXT_MIME_PREFIX
 from chat.tools.descriptions import (
     DOCUMENT_SEARCH_RAG_SYSTEM_PROMPT,
     DOCUMENT_SEARCH_RAG_TOOL_DESCRIPTION,
 )
 from chat.tools.utils import resolve_attachment_by_id
-from pydantic_ai import Agent, RunContext, RunUsage
-from pydantic_ai.exceptions import ModelRetry
-from pydantic_ai.messages import ToolReturn
-
-from core.file_upload.enums import AttachmentStatus
 
 
 def add_document_rag_search_tool(agent: Agent) -> None:

@@ -17,12 +17,13 @@ from django.core.cache import cache
 from django.core.files.storage import default_storage
 
 from asgiref.sync import sync_to_async
-from chat.constants import IMAGE_MIME_PREFIX
-from chat.models import ChatConversation, ChatConversationAttachment
 from pydantic_ai import DocumentUrl, ImageUrl, ModelMessage, ModelRequest, UserPromptPart
 
 from core.file_upload.enums import AttachmentStatus, FileToLLMMode
 from core.file_upload.utils import generate_retrieve_policy
+
+from chat.constants import IMAGE_MIME_PREFIX
+from chat.models import ChatConversation, ChatConversationAttachment
 
 LOCAL_MEDIA_PREFIX = "/media-key/"
 

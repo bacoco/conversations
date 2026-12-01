@@ -11,6 +11,16 @@ from django.utils import timezone
 from django.utils.module_loading import import_string
 
 import langfuse
+from drf_spectacular.utils import extend_schema
+from rest_framework import decorators, filters, mixins, permissions, status, viewsets
+from rest_framework.exceptions import MethodNotAllowed, PermissionDenied, ValidationError
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from core.api.viewsets import Pagination, SerializerPerActionMixin
+from core.file_upload.enums import AttachmentStatus
+from core.file_upload.mixins import AttachmentMixin
+
 from chat import models, serializers
 from chat.clients.pydantic_ai import AIAgentService
 from chat.constants import IMAGE_MIME_PREFIX, SSE_MIME_TYPE
@@ -26,15 +36,6 @@ from chat.serializers import ChatConversationRequestSerializer
 from chat.views.edit_in_docs import EditInDocsMixin
 from chat.views.filters import ProjectFilter, TitleSearchFilter
 from chat.views.helpers import _bulk_delete_s3_blobs, conditional_refresh_oidc_token
-from drf_spectacular.utils import extend_schema
-from rest_framework import decorators, filters, mixins, permissions, status, viewsets
-from rest_framework.exceptions import MethodNotAllowed, PermissionDenied, ValidationError
-from rest_framework.response import Response
-from rest_framework.views import APIView
-
-from core.api.viewsets import Pagination, SerializerPerActionMixin
-from core.file_upload.enums import AttachmentStatus
-from core.file_upload.mixins import AttachmentMixin
 
 logger = logging.getLogger(__name__)
 

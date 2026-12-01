@@ -11,13 +11,14 @@ from django.core.files.storage import default_storage
 import httpx
 import pytest
 import respx
+from rest_framework import status
+
+from core.file_upload.enums import AttachmentStatus
+
 from chat import factories
 from chat.agent_rag.indexing import index_project_attachment, is_indexable_for_rag
 from chat.enums import AttachmentIndexState
 from chat.models import ChatConversationAttachment
-from rest_framework import status
-
-from core.file_upload.enums import AttachmentStatus
 
 pytestmark = pytest.mark.django_db
 

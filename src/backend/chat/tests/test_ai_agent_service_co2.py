@@ -5,11 +5,12 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from pydantic_ai.messages import ModelResponse, TextPart
+
 from chat.clients.pydantic_ai import AIAgentService
 from chat.clients.schema import ImagePostRunActions, StreamingState
 from chat.llm_configuration import LLModel
 from chat.vercel_ai_sdk.core import events_v4
-from pydantic_ai.messages import ModelResponse, TextPart
 
 
 def _fake_sync_to_async(fn):

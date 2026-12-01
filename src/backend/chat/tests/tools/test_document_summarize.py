@@ -16,6 +16,13 @@ from django.core.files.storage import default_storage
 
 import pytest
 from asgiref.sync import sync_to_async
+from pydantic_ai import ModelResponse, RunContext, TextPart
+from pydantic_ai.exceptions import ModelRetry
+from pydantic_ai.models.function import FunctionModel
+from pydantic_ai.usage import RunUsage
+
+from core.file_upload.enums import AttachmentStatus
+
 from chat.agents.summarize import SummarizationAgent
 from chat.clients.schema import ContextDeps
 from chat.factories import (
@@ -31,12 +38,6 @@ from chat.tools.document_summarize import (
     document_summarize_project,
     summarize_chunk,
 )
-from pydantic_ai import ModelResponse, RunContext, TextPart
-from pydantic_ai.exceptions import ModelRetry
-from pydantic_ai.models.function import FunctionModel
-from pydantic_ai.usage import RunUsage
-
-from core.file_upload.enums import AttachmentStatus
 
 # transaction=True is required so writes done via sync_to_async (which run on
 # threadpool connections distinct from the test's wrapping transaction) commit

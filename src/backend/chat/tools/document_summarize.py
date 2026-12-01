@@ -8,16 +8,17 @@ from django.core.files.storage import default_storage
 
 import semchunk
 from asgiref.sync import sync_to_async
-from chat import models
-from chat.agents.summarize import SummarizationAgent
-from chat.constants import TEXT_MIME_PREFIX
-from chat.tools.exceptions import ModelCannotRetry
-from chat.tools.utils import last_model_retry_soft_fail, resolve_attachment_by_id
 from pydantic_ai import RunContext
 from pydantic_ai.exceptions import ModelRetry
 from pydantic_ai.messages import ToolReturn
 
 from core.file_upload.enums import AttachmentStatus
+
+from chat import models
+from chat.agents.summarize import SummarizationAgent
+from chat.constants import TEXT_MIME_PREFIX
+from chat.tools.exceptions import ModelCannotRetry
+from chat.tools.utils import last_model_retry_soft_fail, resolve_attachment_by_id
 
 logger = logging.getLogger(__name__)
 
