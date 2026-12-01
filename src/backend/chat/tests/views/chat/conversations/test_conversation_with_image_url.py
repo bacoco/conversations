@@ -288,14 +288,7 @@ def test_post_conversation_with_local_image_wrong_url(
             ModelRequest(
                 parts=[
                     UserPromptPart(
-                        content=[
-                            "What is in this image?",
-                            ImageUrl(
-                                url=image_url,  # not presigned URL for this conversation
-                                media_type="image/png",
-                                identifier="sample.png",
-                            ),
-                        ],
+                        content=["What is in this image?"],
                         timestamp=timezone.now(),
                     ),
                 ],
@@ -310,7 +303,7 @@ def test_post_conversation_with_local_image_wrong_url(
                 conversation_id=messages[0].conversation_id,
             )
         ]
-        yield "cannot read image."  # IRL a 400 error would be raised by the LLM
+        yield "No image received."
 
     # Use the fixture with FunctionModel
     with mock_ai_agent_service(FunctionModel(stream_function=agent_model)):
@@ -334,15 +327,17 @@ def test_post_conversation_with_local_image_wrong_url(
     assert response_content == (
         'data: {"type":"start","messageId":"<mocked_uuid>"}\n\n'
         'data: {"type":"text-start","id":"0"}\n\n'
-        'data: {"type":"text-delta","id":"0","delta":"cannot read image."}\n\n'
+        'data: {"type":"text-delta","id":"0","delta":"No image received."}\n\n'
         'data: {"type":"text-end","id":"0"}\n\n'
         'data: {"type":"finish","messageMetadata":{"usage":{"promptTokens":50,"completionToke'
         'ns":4,"co2Impact":0.0}}}\n\n'
         "data: [DONE]\n\n"
     )
 
-    # We don't check conversation messages here because the LLM would
-    # normally raise an error when trying to access the image.
+    chat_conversation.refresh_from_db()
+    assert chat_conversation.messages[0].parts == [
+        TextUIPart(type="text", text="What is in this image?")
+    ]
 
 
 @freeze_time()
