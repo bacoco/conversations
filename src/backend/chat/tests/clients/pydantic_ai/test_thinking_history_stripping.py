@@ -6,9 +6,6 @@ from unittest.mock import MagicMock, PropertyMock, patch
 
 import pytest
 from asgiref.sync import sync_to_async
-from chat.ai_sdk_types import FileUIPart, TextUIPart, UIMessage
-from chat.clients.pydantic_ai import AIAgentService, _strip_thinking_parts
-from chat.factories import ChatConversationAttachmentFactory, ChatConversationFactory
 from pydantic_ai.messages import (
     ImageUrl,
     ModelMessagesTypeAdapter,
@@ -21,7 +18,12 @@ from pydantic_ai.messages import (
 
 from core.file_upload.enums import AttachmentStatus
 
-pytestmark = pytest.mark.django_db()
+from chat.ai_sdk_types import FileUIPart, TextUIPart, UIMessage
+from chat.clients.pydantic_ai import AIAgentService, _strip_thinking_parts
+from chat.factories import ChatConversationAttachmentFactory, ChatConversationFactory
+
+# The async ORM uses a separate connection that needs transactional cleanup.
+pytestmark = pytest.mark.django_db(transaction=True)
 
 
 def _response(*parts):

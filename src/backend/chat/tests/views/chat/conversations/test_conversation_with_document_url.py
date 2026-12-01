@@ -177,6 +177,7 @@ def test_post_conversation_with_local_pdf_document_url(
         key=file_path,
         file_name="sample.pdf",
         content_type="application/pdf",
+        upload_state=AttachmentStatus.READY,
     )
     default_storage.save(f"{chat_conversation.pk}/sample.pdf", BytesIO(sample_document_content))
     document_url = f"/media-key/{chat_conversation.pk}/sample.pdf"
@@ -246,7 +247,7 @@ def test_post_conversation_with_local_pdf_document_url(
     chat_conversation.refresh_from_db()
     assert len(chat_conversation.messages) == 2
 
-    assert chat_conversation.messages[0].id == IsUUID(4)
+    assert chat_conversation.messages[0].id == chat_conversation.ui_messages[-1]["id"]
     assert chat_conversation.messages[0] == UIMessage(
         id=chat_conversation.messages[0].id,
         createdAt=timezone.now(),
@@ -566,7 +567,15 @@ def test_post_conversation_with_local_document_url_in_history(  # pylint: disabl
     )
     api_client.force_authenticate(user=chat_conversation.owner)
 
-    document_url = f"/media-key/{chat_conversation.pk}/sample.pdf"
+    attachment = ChatConversationAttachmentFactory(
+        conversation=chat_conversation,
+        uploaded_by=chat_conversation.owner,
+        key=f"{chat_conversation.pk}/sample.pdf",
+        file_name="sample.pdf",
+        content_type="application/pdf",
+        upload_state=AttachmentStatus.READY,
+    )
+    document_url = f"/media-key/{attachment.key}"
 
     message = UIMessage(
         id="3",
@@ -689,7 +698,7 @@ def test_post_conversation_with_local_document_url_in_history(  # pylint: disabl
         ],
     )
 
-    assert chat_conversation.messages[2].id == IsUUID(4)
+    assert chat_conversation.messages[2].id == chat_conversation.ui_messages[-1]["id"]
     assert chat_conversation.messages[2] == UIMessage(
         id=chat_conversation.messages[2].id,
         createdAt=timezone.now(),
@@ -853,7 +862,7 @@ def test_post_conversation_with_local_not_pdf_document_url(
     chat_conversation = ChatConversationFactory(owner__language="en-us", collection_id="123")
     api_client.force_authenticate(user=chat_conversation.owner)
 
-    file_path = f"{chat_conversation.pk}/sample.pdf"
+    file_path = f"{chat_conversation.pk}/{file_name}"
     ChatConversationAttachmentFactory(  # Must be created by frontend
         conversation=chat_conversation,
         uploaded_by=chat_conversation.owner,
@@ -936,7 +945,7 @@ def test_post_conversation_with_local_not_pdf_document_url(
     chat_conversation.refresh_from_db()
     assert len(chat_conversation.messages) == 2
 
-    assert chat_conversation.messages[0].id == IsUUID(4)
+    assert chat_conversation.messages[0].id == chat_conversation.ui_messages[-1]["id"]
     assert chat_conversation.messages[0] == UIMessage(
         id=chat_conversation.messages[0].id,
         createdAt=timezone.now(),

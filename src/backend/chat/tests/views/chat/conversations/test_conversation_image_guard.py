@@ -22,6 +22,7 @@ from rest_framework import status
 
 from chat.ai_sdk_types import FileUIPart, TextUIPart, UIMessage
 from chat.factories import (
+    ChatConversationAttachmentFactory,
     ChatConversationFactory,
     ChatProjectAttachmentFactory,
     ChatProjectFactory,
@@ -98,6 +99,18 @@ def _capturing_model(captured, reply="response"):
     return FunctionModel(stream_function=agent_model)
 
 
+def _stored_image_url(conversation):
+    attachment = ChatConversationAttachmentFactory(
+        conversation=conversation,
+        uploaded_by=conversation.owner,
+        key=f"{conversation.pk}/sample.png",
+        file_name="sample.png",
+        content_type="image/png",
+        upload_state=AttachmentStatus.READY,
+    )
+    return f"/media-key/{attachment.key}"
+
+
 def _image_message(text, *, attachments=None, msg_id="1") -> UIMessage:
     return UIMessage(
         id=msg_id,
@@ -148,7 +161,7 @@ def test_image_kept_and_instruction_added_for_text_only_model(
     chat_conversation = ChatConversationFactory(owner__language="en-us", model_hrid="default-model")
     api_client.force_login(chat_conversation.owner)
 
-    image_url = f"/media-key/{chat_conversation.pk}/sample.png"
+    image_url = _stored_image_url(chat_conversation)
     message = _image_message(
         "What is in this image?",
         attachments=[
@@ -228,7 +241,7 @@ def test_image_capable_model_has_no_unreadable_instruction(
     chat_conversation = ChatConversationFactory(owner__language="en-us", model_hrid="default-model")
     api_client.force_login(chat_conversation.owner)
 
-    image_url = f"/media-key/{chat_conversation.pk}/sample.png"
+    image_url = _stored_image_url(chat_conversation)
     message = _image_message(
         "What is in this image?",
         attachments=[
@@ -269,7 +282,7 @@ def test_switch_text_only_to_vision_reads_in_message_image(
     chat_conversation = ChatConversationFactory(owner__language="en-us", model_hrid="default-model")
     api_client.force_login(chat_conversation.owner)
 
-    image_url = f"/media-key/{chat_conversation.pk}/sample.png"
+    image_url = _stored_image_url(chat_conversation)
     turn1 = _image_message(
         "What is in this image?",
         attachments=[
@@ -362,7 +375,7 @@ def test_chat_notice_event_emitted_for_text_only_model(
     chat_conversation = ChatConversationFactory(owner__language="en-us", model_hrid="default-model")
     api_client.force_login(chat_conversation.owner)
 
-    image_url = f"/media-key/{chat_conversation.pk}/sample.png"
+    image_url = _stored_image_url(chat_conversation)
     message = _image_message(
         "What is in this image?",
         attachments=[
@@ -390,7 +403,7 @@ def test_no_chat_notice_event_for_image_capable_model(api_client, mock_ai_agent_
     chat_conversation = ChatConversationFactory(owner__language="en-us", model_hrid="default-model")
     api_client.force_login(chat_conversation.owner)
 
-    image_url = f"/media-key/{chat_conversation.pk}/sample.png"
+    image_url = _stored_image_url(chat_conversation)
     message = _image_message(
         "What is in this image?",
         attachments=[
@@ -417,7 +430,7 @@ def test_last_message_marked_event_emitted_for_text_only_model(
     chat_conversation = ChatConversationFactory(owner__language="en-us", model_hrid="default-model")
     api_client.force_login(chat_conversation.owner)
 
-    image_url = f"/media-key/{chat_conversation.pk}/sample.png"
+    image_url = _stored_image_url(chat_conversation)
     message = _image_message(
         "What is in this image?",
         attachments=[
@@ -447,7 +460,7 @@ def test_no_last_message_marked_event_for_image_capable_model(
     chat_conversation = ChatConversationFactory(owner__language="en-us", model_hrid="default-model")
     api_client.force_login(chat_conversation.owner)
 
-    image_url = f"/media-key/{chat_conversation.pk}/sample.png"
+    image_url = _stored_image_url(chat_conversation)
     message = _image_message(
         "What is in this image?",
         attachments=[

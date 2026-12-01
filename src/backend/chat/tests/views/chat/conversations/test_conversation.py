@@ -60,7 +60,7 @@ def _assert_hello_ui_messages(chat_conversation):
 
 def _assert_hello_messages(chat_conversation, frozen_now):
     assert len(chat_conversation.messages) == 2
-    assert chat_conversation.messages[0].id == IsUUID(4)
+    assert chat_conversation.messages[0].id == chat_conversation.ui_messages[0]["id"]
     assert chat_conversation.messages[0] == UIMessage(
         id=chat_conversation.messages[0].id,
         createdAt=frozen_now,
@@ -394,7 +394,7 @@ def test_post_conversation_with_image(api_client, mock_openai_stream_image):
 
     assert len(chat_conversation.messages) == 2
 
-    assert chat_conversation.messages[0].id == IsUUID(4)
+    assert chat_conversation.messages[0].id == chat_conversation.ui_messages[0]["id"]
     assert chat_conversation.messages[0] == UIMessage(
         id=chat_conversation.messages[0].id,  # don't test the message ID here
         createdAt=timezone.now(),  # Mocked timestamp
@@ -511,7 +511,7 @@ def test_post_conversation_tool_call(api_client, mock_openai_stream_tool, settin
 
     assert len(chat_conversation.messages) == 2
 
-    assert chat_conversation.messages[0].id == IsUUID(4)
+    assert chat_conversation.messages[0].id == chat_conversation.ui_messages[0]["id"]
     assert chat_conversation.messages[0] == UIMessage(
         id=chat_conversation.messages[0].id,  # don't test the message ID here
         createdAt=timezone.now(),  # Mocked timestamp
@@ -666,7 +666,7 @@ def test_post_conversation_tool_call_fails(api_client, mock_openai_stream_tool):
 
     assert len(chat_conversation.messages) == 2
 
-    assert chat_conversation.messages[0].id == IsUUID(4)
+    assert chat_conversation.messages[0].id == chat_conversation.ui_messages[0]["id"]
     assert chat_conversation.messages[0] == UIMessage(
         id=chat_conversation.messages[0].id,  # don't test the message ID here
         createdAt=timezone.now(),  # Mocked timestamp
@@ -927,7 +927,7 @@ def test_post_conversation_data_protocol_no_stream(
 
     assert len(chat_conversation.messages) == 2
 
-    assert chat_conversation.messages[0].id == IsUUID(4)
+    assert chat_conversation.messages[0].id == chat_conversation.ui_messages[0]["id"]
     assert chat_conversation.messages[0] == UIMessage(
         id=chat_conversation.messages[0].id,
         createdAt=timezone.now(),  # Mocked timestamp
@@ -1027,7 +1027,7 @@ async def test_post_conversation_async(api_client, mock_openai_stream, monkeypat
 
     assert len(chat_conversation.messages) == 2
 
-    assert chat_conversation.messages[0].id == IsUUID(4)
+    assert chat_conversation.messages[0].id == chat_conversation.ui_messages[0]["id"]
     assert chat_conversation.messages[0] == UIMessage(
         id=chat_conversation.messages[0].id,  # don't test the message ID here
         createdAt=timezone.now(),  # Mocked timestamp
@@ -1114,7 +1114,7 @@ async def test_post_conversation_async_triggers_keepalive(
 
     assert len(chat_conversation.messages) == 2
 
-    assert chat_conversation.messages[0].id == IsUUID(4)
+    assert chat_conversation.messages[0].id == chat_conversation.ui_messages[0]["id"]
     assert chat_conversation.messages[0] == UIMessage(
         id=chat_conversation.messages[0].id,  # don't test the message ID here
         createdAt=chat_conversation.messages[0].createdAt,  # Mocked timestamp

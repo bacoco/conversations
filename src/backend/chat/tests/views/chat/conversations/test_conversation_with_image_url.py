@@ -19,13 +19,15 @@ from pydantic_ai.messages import (
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from rest_framework import status
 
+from core.file_upload.enums import AttachmentStatus
+
 from chat.agents.conversation import PREVENT_URL_HALLUCINATION_INSTRUCTION
 from chat.ai_sdk_types import (
     FileUIPart,
     TextUIPart,
     UIMessage,
 )
-from chat.factories import ChatConversationFactory
+from chat.factories import ChatConversationAttachmentFactory, ChatConversationFactory
 from chat.tests.utils import replace_uuids_with_placeholder
 from chat.tools.descriptions import SELF_DOCUMENTATION_SYSTEM_PROMPT
 
@@ -53,6 +55,18 @@ def fixture_sample_image_content():
     )
 
 
+def _stored_image_url(conversation):
+    attachment = ChatConversationAttachmentFactory(
+        conversation=conversation,
+        uploaded_by=conversation.owner,
+        key=f"{conversation.pk}/sample.png",
+        file_name="sample.png",
+        content_type="image/png",
+        upload_state=AttachmentStatus.READY,
+    )
+    return f"/media-key/{attachment.key}"
+
+
 @freeze_time("2025-10-18T20:48:20.286204Z")
 def test_post_conversation_with_local_image_url(
     api_client,
@@ -64,7 +78,7 @@ def test_post_conversation_with_local_image_url(
     chat_conversation = ChatConversationFactory(owner__language="en-us")
     api_client.force_authenticate(user=chat_conversation.owner)
 
-    image_url = f"/media-key/{chat_conversation.pk}/sample.png"
+    image_url = _stored_image_url(chat_conversation)
 
     message = UIMessage(
         id="1",
@@ -147,7 +161,7 @@ def test_post_conversation_with_local_image_url(
     chat_conversation.refresh_from_db()
     assert len(chat_conversation.messages) == 2
 
-    assert chat_conversation.messages[0].id == IsUUID(4)
+    assert chat_conversation.messages[0].id == chat_conversation.ui_messages[-1]["id"]
     assert chat_conversation.messages[0] == UIMessage(
         id=chat_conversation.messages[0].id,  # don't test the value directly
         createdAt=timezone.now(),
@@ -421,7 +435,7 @@ def test_post_conversation_with_remote_image_url(
     chat_conversation.refresh_from_db()
     assert len(chat_conversation.messages) == 2
 
-    assert chat_conversation.messages[0].id == IsUUID(4)
+    assert chat_conversation.messages[0].id == chat_conversation.ui_messages[-1]["id"]
     assert chat_conversation.messages[0] == UIMessage(
         id=chat_conversation.messages[0].id,  # don't test the value directly
         createdAt=timezone.now(),
@@ -540,7 +554,7 @@ def test_post_conversation_with_local_image_url_in_history(
     )
     api_client.force_authenticate(user=chat_conversation.owner)
 
-    image_url = f"/media-key/{chat_conversation.pk}/sample.png"
+    image_url = _stored_image_url(chat_conversation)
 
     message = UIMessage(
         id="3",
@@ -668,7 +682,7 @@ def test_post_conversation_with_local_image_url_in_history(
         ],
     )
 
-    assert chat_conversation.messages[2].id == IsUUID(4)
+    assert chat_conversation.messages[2].id == chat_conversation.ui_messages[-1]["id"]
     assert chat_conversation.messages[2] == UIMessage(
         id=chat_conversation.messages[2].id,  # don't test the value directly
         createdAt=timezone.now(),

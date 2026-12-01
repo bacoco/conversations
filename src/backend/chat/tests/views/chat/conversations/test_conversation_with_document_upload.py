@@ -22,6 +22,7 @@ from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
 from rest_framework import status
 
 from core.feature_flags.flags import FeatureToggle
+from core.file_upload.enums import AttachmentStatus
 
 from chat.agents.conversation import PREVENT_URL_HALLUCINATION_INSTRUCTION
 from chat.agents.summarize import SummarizationAgent
@@ -354,6 +355,7 @@ def test_post_conversation_with_document_upload(
         key=file_path,
         file_name="sample.pdf",
         content_type="application/pdf",
+        upload_state=AttachmentStatus.READY,
     )
     default_storage.save(file_path, sample_pdf_content)
     document_url = f"/media-key/{chat_conversation.pk}/sample.pdf"
@@ -429,7 +431,7 @@ def test_post_conversation_with_document_upload(
     chat_conversation.refresh_from_db()
     assert len(chat_conversation.messages) == 2
 
-    assert chat_conversation.messages[0].id == IsUUID(4)
+    assert chat_conversation.messages[0].id == chat_conversation.ui_messages[-1]["id"]
     assert chat_conversation.messages[0] == UIMessage(
         id=chat_conversation.messages[0].id,
         createdAt=timezone.now(),
@@ -686,6 +688,7 @@ def test_post_conversation_with_document_upload_summarize(  # pylint: disable=to
         key=file_path,
         file_name="sample.pdf",
         content_type="application/pdf",
+        upload_state=AttachmentStatus.READY,
     )
     default_storage.save(file_path, sample_pdf_content)
     document_url = f"/media-key/{chat_conversation.pk}/sample.pdf"
@@ -761,7 +764,7 @@ def test_post_conversation_with_document_upload_summarize(  # pylint: disable=to
     chat_conversation.refresh_from_db()
     assert len(chat_conversation.messages) == 2
 
-    assert chat_conversation.messages[0].id == IsUUID(4)
+    assert chat_conversation.messages[0].id == chat_conversation.ui_messages[-1]["id"]
     assert chat_conversation.messages[0] == UIMessage(
         id=chat_conversation.messages[0].id,
         createdAt=timezone.now(),
@@ -940,6 +943,7 @@ def test_post_conversation_with_odt_document_upload(
         key=file_path,
         file_name="sample.odt",
         content_type="application/vnd.oasis.opendocument.text",
+        upload_state=AttachmentStatus.READY,
     )
     default_storage.save(file_path, sample_odt_content)
     document_url = f"/media-key/{chat_conversation.pk}/sample.odt"
@@ -1018,7 +1022,7 @@ def test_post_conversation_with_odt_document_upload(
     chat_conversation.refresh_from_db()
     assert len(chat_conversation.messages) == 2
 
-    assert chat_conversation.messages[0].id == IsUUID(4)
+    assert chat_conversation.messages[0].id == chat_conversation.ui_messages[-1]["id"]
     assert chat_conversation.messages[0] == UIMessage(
         id=chat_conversation.messages[0].id,
         createdAt=timezone.now(),
