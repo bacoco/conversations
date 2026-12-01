@@ -229,7 +229,12 @@ class ChatViewSet(  # pylint: disable=too-many-ancestors, abstract-method
         Returns:
             StreamingHttpResponse: A streaming response containing the chat completion
         """
-        query_params_serializer = ChatConversationRequestSerializer(data=request.query_params)
+        conversation = self.get_object()
+        query_params = request.query_params
+        if conversation.model_hrid and "model_hrid" in query_params:
+            query_params = query_params.copy()
+            query_params.pop("model_hrid")
+        query_params_serializer = ChatConversationRequestSerializer(data=query_params)
         query_params_serializer.is_valid(raise_exception=True)
         force_web_search = query_params_serializer.validated_data["force_web_search"]
         force_datagouv = query_params_serializer.validated_data["force_datagouv"]
@@ -240,8 +245,6 @@ class ChatViewSet(  # pylint: disable=too-many-ancestors, abstract-method
             "Received %d messages",
             len(raw_messages) if isinstance(raw_messages, list) else 0,
         )
-
-        conversation = self.get_object()
 
         # Refuse the message while a project file is still being malware-scanned:
         # its content must not reach the model before the scan clears it. Only
@@ -351,6 +354,7 @@ class ChatViewSet(  # pylint: disable=too-many-ancestors, abstract-method
             headers={
                 # Tells the Vercel AI SDK this is a v5 UI message stream.
                 "x-vercel-ai-ui-message-stream": "v1",
+                "X-Chat-Model": conversation.model_hrid,
                 "X-Accel-Buffering": "no",  # Prevent nginx buffering
             },
         )

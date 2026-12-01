@@ -208,6 +208,7 @@ export interface UseChatOptions {
   /** Endpoint the transport posts to. */
   api: string;
   onError?: (error: Error) => void;
+  onModelResolved?: (api: string, modelHrid: string) => void;
   /** Called for each `images_skipped` notice streamed by the backend. */
   onImagesSkipped?: (kind: ImagesSkippedEventKind) => void;
   /**
@@ -220,6 +221,7 @@ export function useChat({
   api,
   onImagesSkipped,
   onConnectorUnavailable,
+  onModelResolved,
   ...options
 }: UseChatOptions) {
   const queryClient = useQueryClient();
@@ -233,8 +235,20 @@ export function useChat({
   const onConnectorUnavailableRef = useRef(onConnectorUnavailable);
   onConnectorUnavailableRef.current = onConnectorUnavailable;
 
+  const onModelResolvedRef = useRef(onModelResolved);
+  onModelResolvedRef.current = onModelResolved;
   const transport = useMemo(
-    () => new DefaultChatTransport({ api, fetch: fetchAPIAdapter }),
+    () =>
+      new DefaultChatTransport({
+        api,
+        fetch: async (input, init) => {
+          const response = await fetchAPIAdapter(input, init);
+          const modelHrid = response.headers?.get('X-Chat-Model');
+          if (response.ok && modelHrid)
+            onModelResolvedRef.current?.(api, modelHrid);
+          return response;
+        },
+      }),
     [api],
   );
 

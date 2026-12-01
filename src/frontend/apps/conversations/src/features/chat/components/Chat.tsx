@@ -128,6 +128,15 @@ export const Chat = ({
   const apiUrl = conversationId
     ? `chats/${conversationId}/conversation/`
     : 'chats/conversation/';
+  const [pinnedModel, setPinnedModel] = useState<{
+    api: string;
+    hrid: string;
+  } | null>(null);
+  const pinnedModelHrid = pinnedModel?.api === apiUrl ? pinnedModel.hrid : null;
+  const pinnedModelName = pinnedModelHrid
+    ? (llmConfig?.models.find((model) => model.hrid === pinnedModelHrid)
+        ?.human_readable_name ?? pinnedModelHrid)
+    : null;
 
   // Initialize upload hook
   const { uploadFile, isErrorAttachment, errorAttachment } = useUploadFile(
@@ -457,6 +466,9 @@ export const Chat = ({
     id: conversationId ?? 'new',
     messages: initialConversationMessages,
     api: apiUrl,
+    onModelResolved: (api, hrid) => {
+      if (api === apiUrl) setPinnedModel({ api, hrid });
+    },
     onError: onErrorChat,
     onImagesSkipped,
     onConnectorUnavailable,
@@ -904,6 +916,7 @@ export const Chat = ({
     if (loadedConversationIdRef.current !== conversationId) {
       lastSubmissionRef.current = null;
       conversationProjectIdRef.current = null;
+      setPinnedModel(null);
       setConversationProjectId(null);
       setInput('');
       setFiles(null);
@@ -1018,6 +1031,8 @@ export const Chat = ({
               setMessages(conversation.messages);
             }
             setImagesSkipped(conversation.images_skipped ?? false);
+            if (conversation.model_hrid)
+              setPinnedModel({ api: apiUrl, hrid: conversation.model_hrid });
             conversationProjectIdRef.current = conversation.project?.id ?? null;
             setConversationProjectId(conversationProjectIdRef.current);
             setHasInitialized(true);
@@ -1452,7 +1467,8 @@ export const Chat = ({
           forceDatagouv={forceDatagouv}
           onToggleDatagouv={toggleDatagouv}
           selectedModel={selectedModel}
-          onModelSelect={handleModelSelect}
+          pinnedModelName={pinnedModelName}
+          onModelSelect={pinnedModelHrid ? undefined : handleModelSelect}
           isUploadingFiles={isUploadingFiles}
           isIndexingFiles={isIndexingFiles}
           failedIndexingCount={failedIndexingIds.length}

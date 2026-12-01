@@ -90,19 +90,24 @@ def test_new_conversation_pins_fallback_when_main_is_red(
     _ = b"".join(response.streaming_content)
 
     conversation.refresh_from_db()
+    assert response["X-Chat-Model"] == "fallback-1"
+    detail = api_client.get(f"/api/v1.0/chats/{conversation.pk}/")
+    assert detail.status_code == status.HTTP_200_OK
+    assert detail.json()["model_hrid"] == "fallback-1"
     # Main red, fb1 unknown (optimistic) -> pinned to fallback-1.
     assert conversation.model_hrid == "fallback-1"
 
 
+@pytest.mark.parametrize("requested_model", ["main-model", "retired-model"])
 @freeze_time(FROZEN)
 def test_existing_conversation_keeps_pinned_model_even_if_param_changes(
-    api_client, mock_openai_stream, hello_conversation_data
+    api_client, mock_openai_stream, hello_conversation_data, requested_model
 ):
     # Pre-pin the conversation to fallback-1: it must stay there even when the
     # request asks for "main-model" (or anything else).
     conversation = ChatConversationFactory(owner__language="en-us", model_hrid="fallback-1")
 
-    url = f"/api/v1.0/chats/{conversation.pk}/conversation/?model_hrid=main-model"
+    url = f"/api/v1.0/chats/{conversation.pk}/conversation/?model_hrid={requested_model}"
     api_client.force_login(conversation.owner)
     response = api_client.post(url, hello_conversation_data, format="json")
 

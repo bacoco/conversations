@@ -20,6 +20,7 @@ import type { Mock } from 'vitest';
 import { APIError, fetchAPI } from '@/api';
 import { ToastProvider } from '@/components/ToastProvider';
 import { getConversation } from '@/features/chat/api/useConversation';
+import { useChatPreferencesStore } from '@/features/chat/stores/useChatPreferencesStore';
 import { usePendingChatStore } from '@/features/chat/stores/usePendingChatStore';
 
 import { useMainConversationStore } from '@/features/prompt-toolkit/stores/useMainConversationStore';
@@ -76,8 +77,16 @@ vi.mock('@/core/config', async (importOriginal) => ({
 vi.mock('@/features/chat/api/useAssistantHealth', () => ({
   useAssistantHealth: () => ({ data: undefined }),
 }));
+const { models } = vi.hoisted(() => ({
+  models: [] as {
+    hrid: string;
+    human_readable_name: string;
+    is_default: boolean;
+    is_active: boolean;
+  }[],
+}));
 vi.mock('@/features/chat/api/useLLMConfiguration', () => ({
-  useLLMConfiguration: () => ({ data: { models: [] } }),
+  useLLMConfiguration: () => ({ data: { models } }),
 }));
 const { createConversationMock } = vi.hoisted(() => ({
   createConversationMock: vi.fn(),
@@ -193,7 +202,11 @@ describe('Chat message ownership', () => {
   const fetchAPIMock = vi.mocked(fetchAPI) as unknown as Mock;
   const getConversationMock = vi.mocked(getConversation) as unknown as Mock;
 
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    models.length = 0;
+    useChatPreferencesStore.getState().setSelectedModelHrid(null);
+    vi.unstubAllGlobals();
+  });
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -207,6 +220,56 @@ describe('Chat message ownership', () => {
       }
       return Promise.resolve({ ok: true, body: streamOf(ANSWER_STREAM) });
     });
+  });
+
+  it('displays the effective model supplied by the stream and on reopening', async () => {
+    models.push(
+      {
+        hrid: 'fixture-primary',
+        human_readable_name: 'Primary model',
+        is_default: true,
+        is_active: true,
+      },
+      {
+        hrid: 'fixture-fallback',
+        human_readable_name: 'Fallback model',
+        is_default: false,
+        is_active: true,
+      },
+    );
+    getConversationMock.mockResolvedValue({ messages: [] });
+    fetchAPIMock.mockImplementation((url: string) =>
+      url.startsWith('chat-cooldown')
+        ? Promise.resolve({
+            ok: true,
+            json: () => Promise.resolve({ cooldown_seconds: 0 }),
+          })
+        : Promise.resolve({
+            ok: true,
+            headers: new Headers({ 'X-Chat-Model': 'fixture-fallback' }),
+            body: streamOf(ANSWER_STREAM),
+          }),
+    );
+    const first = renderChat();
+    expect(
+      await screen.findByRole('button', { name: 'Select model' }),
+    ).toBeInTheDocument();
+    await ask('First question');
+    expect(await screen.findByText('Fallback model')).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Select model' }),
+    ).not.toBeInTheDocument();
+    first.unmount();
+
+    getConversationMock.mockResolvedValue({
+      messages: [],
+      model_hrid: 'fixture-fallback',
+    });
+    renderChat();
+    expect(await screen.findByText('Fallback model')).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Select model' }),
+    ).not.toBeInTheDocument();
   });
 
   it('keeps the question on screen when a stale snapshot resolves mid-turn', async () => {

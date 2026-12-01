@@ -443,6 +443,7 @@ class Base(
     # CORS
     CORS_ALLOW_CREDENTIALS = True
     CORS_ALLOW_ALL_ORIGINS = values.BooleanValue(False)
+    CORS_EXPOSE_HEADERS = ["X-Chat-Model"]
     CORS_ALLOWED_ORIGINS = values.ListValue([])
     CORS_ALLOWED_ORIGIN_REGEXES = values.ListValue([])
     CORS_ALLOW_HEADERS = values.ListValue(

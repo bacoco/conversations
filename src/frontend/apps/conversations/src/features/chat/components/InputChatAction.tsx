@@ -37,6 +37,7 @@ interface InputChatActionsProps {
   onModelSelect?: (model: LLMModel) => void;
   /** Currently selected model */
   selectedModel: LLMModel | null;
+  pinnedModelName?: string | null;
   /** Current chat status */
   status: string | null;
   /** Whether input has content (for send button) */
@@ -83,6 +84,7 @@ export const InputChatActions = memo(
     onDatagouvToggle,
     onModelSelect,
     selectedModel,
+    pinnedModelName,
     status,
     inputHasContent,
     sendDisabled = false,
@@ -248,6 +250,7 @@ export const InputChatActions = memo(
           $padding={STYLES.horizontalPadding}
           $gap={spacingsTokens.xs}
         >
+          {pinnedModelName && <Text $size="xs">{pinnedModelName}</Text>}
           {onModelSelect && (
             <Box $padding={STYLES.horizontalPaddingXs}>
               <ModelSelector
