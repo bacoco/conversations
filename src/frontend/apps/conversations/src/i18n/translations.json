@@ -1,6 +1,17 @@
 {
-  "de": { "translation": { "ABC-1234-XY": "ABC-1234-XY" } },
-  "en": { "translation": { "Login": "Login", "Logout": "Logout" } },
+  "de": {
+    "translation": {
+      "ABC-1234-XY": "ABC-1234-XY",
+      "Scanning replacement": "Ersatzdatei wird geprüft"
+    }
+  },
+  "en": {
+    "translation": {
+      "Login": "Login",
+      "Logout": "Logout",
+      "Scanning replacement": "Scanning replacement"
+    }
+  },
   "fr": {
     "translation": {
       "The new film is coming soon. Meanwhile, take the guided tour: Nestor shows you everything on the real screen.": "Le nouveau film arrive bientôt. En attendant, faites la visite guidée : Nestor vous montre tout sur le vrai écran.",
@@ -1750,6 +1761,7 @@
       "Say what is wrong: Nestor writes a better follow-up for you.": "Dites ce qui ne va pas : Nestor rédige une meilleure relance pour vous.",
       "Say whether you knew it or whether to review it.": "Indiquez si vous la saviez ou si elle est à revoir.",
       "Score 80% or more in the full quiz.": "Obtenir 80 % ou plus au quiz complet.",
+      "Scanning replacement": "Analyse du fichier de remplacement",
       "Search": "Rechercher",
       "Search for a chat": "Rechercher un chat",
       "Search results": "Résultats de la recherche",
@@ -2121,6 +2133,7 @@
   },
   "nl": {
     "translation": {
+      "Scanning replacement": "Vervangend bestand wordt gescand",
       "30 sec to tell us what you think or report a bug": "30 seconden om ons te vertellen wat u ervan vindt of een bug te melden",
       "Access Denied - Error 403": "Toegang geweigerd - Fout 403",
       "Actions list for conversation {{title}}": "Actielijst voor gesprek {{title}}",
@@ -2225,6 +2238,7 @@
   },
   "ru": {
     "translation": {
+      "Scanning replacement": "Проверка файла на замену",
       "\"{{name}}\" is still uploading - retry replacement once it completes.": "\"{{name}}\" все еще загружается - попробуйте повторить замену после завершения.",
       "30 sec to tell us what you think or report a bug": "В течение 30 секунд расскажите нам, о чём вы думаете или сообщите об ошибке",
       "A privacy-first assistant built for French public teams. Natively synced with LaSuite apps to help you draft, search, and decide without leaving your workflow.": "Помощник, ориентированный на конфиденциальность, созданный для французских государственных команд. Встроенная синхронизация с приложениями LaSuite помогает составлять черновики, выполнять поиск и принимать решения, не отрываясь от рабочего процесса.",
@@ -2471,6 +2485,7 @@
   },
   "uk": {
     "translation": {
+      "Scanning replacement": "Перевірка файлу на заміну",
       "\"{{name}}\" is still uploading - retry replacement once it completes.": "\"{{name}}\" все ще завантажується - спробуйте заміну після завершення.",
       "30 sec to tell us what you think or report a bug": "30 секунд, щоб розповісти нам, що ви думаєте чи повідомити про помилку",
       "A privacy-first assistant built for French public teams. Natively synced with LaSuite apps to help you draft, search, and decide without leaving your workflow.": "Помічник, що ставить на перше місце конфіденційність, створений для французьких державних команд. Вбудована синхронізація з додатками LaSuite, щоб допомогти вам складати проекти, здійснювати пошук і приймати рішення, не відволікаючись від робочого процесу.",

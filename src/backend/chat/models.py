@@ -7,14 +7,13 @@ from django.contrib.auth import get_user_model
 from django.db import models
 from django.utils import timezone
 
+from chat.ai_sdk_types import UIMessage
+from chat.constants import HISTORY_SUMMARY_CLAIM_TTL_SECONDS
+from chat.enums import AttachmentIndexState, CollectionIndexState
 from django_pydantic_field import SchemaField
 
 from core.file_upload.enums import AttachmentStatus
 from core.models import BaseModel
-
-from chat.ai_sdk_types import UIMessage
-from chat.constants import HISTORY_SUMMARY_CLAIM_TTL_SECONDS
-from chat.enums import AttachmentIndexState, CollectionIndexState
 
 User = get_user_model()
 
@@ -333,6 +332,14 @@ class ChatConversationAttachment(BaseModel):
         blank=True,
         null=True,
         help_text="Original file key if the Markdown from another file",
+    )
+    replaces = models.OneToOneField(
+        "self",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="replacement",
+        help_text="Original project attachment kept until this upload passes its scan",
     )
     rag_document_id = models.CharField(
         blank=True,

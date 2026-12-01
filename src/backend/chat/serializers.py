@@ -6,6 +6,9 @@ from urllib.parse import quote
 from django.conf import settings
 from django.utils import timezone
 
+from chat import models
+from chat.ai_sdk_types import UIMessage
+from chat.constants import IMAGE_MIME_PREFIX
 from django_pydantic_field.rest_framework import SchemaField  # pylint: disable=no-name-in-module
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
@@ -13,10 +16,6 @@ from rest_framework import serializers
 from core.file_upload.enums import AttachmentStatus, FileUploadMode
 from core.file_upload.mime_types import resolve_markdown_content_type
 from core.file_upload.utils import generate_upload_policy
-
-from chat import models
-from chat.ai_sdk_types import UIMessage
-from chat.constants import IMAGE_MIME_PREFIX
 
 
 class ChatConversationSerializer(serializers.ModelSerializer):
@@ -244,6 +243,7 @@ class ChatConversationAttachmentSerializer(serializers.ModelSerializer):
             "size",
             "upload_state",
             "index_state",
+            "replaces",
             "url",
         ]
         read_only_fields = [
@@ -254,6 +254,7 @@ class ChatConversationAttachmentSerializer(serializers.ModelSerializer):
             "size",
             "upload_state",
             "index_state",
+            "replaces",
         ]
 
     def get_url(self, attachment) -> str | None:

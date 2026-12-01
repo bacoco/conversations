@@ -1,6 +1,8 @@
 """Attachment viewsets scoped to chat conversations and projects."""
 
 import logging
+from datetime import timedelta
+from functools import partial
 from uuid import uuid4
 
 from django.conf import settings
@@ -8,13 +10,14 @@ from django.core.files.storage import default_storage
 from django.db import transaction
 from django.db.models import Q
 from django.http import Http404
-from django.utils.module_loading import import_string
+from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
 import magic
 from chat import models, serializers
 from chat.constants import IMAGE_MIME_PREFIX
 from chat.enums import AttachmentIndexState
+from chat.project_attachment_lifecycle import delete_project_attachment
 from chat.tasks import index_project_attachment_task
 from chat.views.helpers import _bulk_delete_s3_blobs
 from lasuite.malware_detection import malware_detection
@@ -96,22 +99,20 @@ class BaseAttachmentViewSet(
         context[self.holder_pk_kwarg] = self._holder_pk
         return context
 
+    def _upload_key(self, file_name):
+        extension = file_name.rpartition(".")[-1] if "." in file_name else ""
+        suffix = f".{extension}" if extension else ""
+        return f"{self._holder_pk}/{AttachmentMixin.ATTACHMENTS_FOLDER}/{uuid4()}{suffix}"
+
     def perform_create(self, serializer):
         """Create a PENDING attachment record for the holder."""
         self._check_holder_ownership()
-
-        file_name = serializer.validated_data["file_name"]
-        extension = file_name.rpartition(".")[-1] if "." in file_name else None
-
-        file_id = uuid4()
-        ext_suffix = f".{extension}" if extension else ""
-        key = f"{self._holder_pk!s}/{AttachmentMixin.ATTACHMENTS_FOLDER:s}/{file_id!s}{ext_suffix}"
 
         serializer.save(
             **{self.holder_id_field: self._holder_pk},
             uploaded_by=self.request.user,
             upload_state=enums.AttachmentStatus.PENDING,
-            key=key,
+            key=self._upload_key(serializer.validated_data["file_name"]),
         )
 
     @decorators.action(detail=True, methods=["post"], url_path="upload-ended")
@@ -130,18 +131,26 @@ class BaseAttachmentViewSet(
             mimetype = mime_detector.from_buffer(file.read(2048))
             size = file.size
 
-        attachment.upload_state = AttachmentStatus.ANALYZING
-        attachment.content_type = mimetype
-        attachment.size = size
-        attachment.save(update_fields=["upload_state", "content_type", "size"])
-
-        malware_detection.analyse_file(
-            attachment.key,
-            safe_callback=self.malware_callbacks["safe"],
-            unknown_callback=self.malware_callbacks["unknown"],
-            unsafe_callback=self.malware_callbacks["unsafe"],
-            **self._malware_kwargs(),
-        )
+        original_type = attachment.content_type
+        original_size = attachment.size
+        self._mark_for_scan(attachment, mimetype, size)
+        try:
+            malware_detection.analyse_file(
+                attachment.key,
+                safe_callback=self.malware_callbacks["safe"],
+                unknown_callback=self.malware_callbacks["unknown"],
+                unsafe_callback=self.malware_callbacks["unsafe"],
+                **self._malware_kwargs(),
+            )
+        except Exception:
+            models.ChatConversationAttachment.objects.filter(
+                pk=attachment.pk, upload_state=AttachmentStatus.ANALYZING
+            ).update(
+                upload_state=AttachmentStatus.PENDING,
+                content_type=original_type,
+                size=original_size,
+            )
+            raise
 
         serializer = self.get_serializer(attachment)
 
@@ -160,6 +169,26 @@ class BaseAttachmentViewSet(
 
         return Response(serializer.data, status=status.HTTP_200_OK)
 
+    def _mark_for_scan(self, attachment, content_type, size):
+        updated_at = timezone.now()
+        updated = models.ChatConversationAttachment.objects.filter(
+            pk=attachment.pk, upload_state=AttachmentStatus.PENDING
+        ).update(
+            upload_state=AttachmentStatus.ANALYZING,
+            content_type=content_type,
+            size=size,
+            updated_at=updated_at,
+        )
+        if not updated:
+            raise ValidationError(
+                {"attachment": "This action is only available for items in PENDING state."},
+                code="upload-state-not-pending",
+            )
+        attachment.upload_state = AttachmentStatus.ANALYZING
+        attachment.content_type = content_type
+        attachment.size = size
+        attachment.updated_at = updated_at
+
     @decorators.action(
         detail=False,
         methods=["post"],
@@ -168,6 +197,10 @@ class BaseAttachmentViewSet(
     )
     def backend_upload_attachment(self, request, *args, **kwargs):
         """Handle backend file upload for backend_to_s3 mode."""
+        return self._upload_via_backend(request)
+
+    def _upload_via_backend(self, request, create_attachment=None):
+        """Transfer and scan a file before offering it to a conversation or project."""
         # pylint: disable=too-many-locals
         self._check_holder_ownership()
 
@@ -177,10 +210,7 @@ class BaseAttachmentViewSet(
         file_obj = serializer.validated_data["file"]
         file_name = serializer.validated_data["file_name"]
 
-        file_id = uuid4()
-        extension = file_name.rpartition(".")[-1] if "." in file_name else None
-        ext_suffix = f".{extension}" if extension else ""
-        key = f"{self._holder_pk!s}/{AttachmentMixin.ATTACHMENTS_FOLDER}/{file_id!s}{ext_suffix}"
+        key = self._upload_key(file_name)
 
         try:
             stored_path = default_storage.save(key, file_obj)
@@ -194,35 +224,49 @@ class BaseAttachmentViewSet(
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
 
-        mime_detector = magic.Magic(mime=True)
-        with default_storage.open(key, "rb") as file:
-            mimetype = mime_detector.from_buffer(file.read(2048))
-            file_size = file.size
+        try:
+            mime_detector = magic.Magic(mime=True)
+            with default_storage.open(stored_path, "rb") as file:
+                mimetype = mime_detector.from_buffer(file.read(2048))
+                file_size = file.size
+            fields = {
+                self.holder_id_field: self._holder_pk,
+                "uploaded_by": request.user,
+                "upload_state": AttachmentStatus.ANALYZING,
+                "key": stored_path,
+                "file_name": file_name,
+                "content_type": mimetype,
+                "size": file_size,
+            }
+            attachment = (create_attachment or self._store_backend_attachment)(fields)
+        except Exception:
+            _bulk_delete_s3_blobs({stored_path})
+            raise
 
-        attachment = models.ChatConversationAttachment.objects.create(
-            **{self.holder_id_field: self._holder_pk},
-            uploaded_by=request.user,
-            upload_state=AttachmentStatus.ANALYZING,
-            key=key,
-            file_name=file_name,
-            content_type=mimetype,
-            size=file_size,
-        )
-
-        logger.info(
-            "Created attachment %s for %s %s, starting malware detection",
-            attachment.pk,
-            self.holder_field,
-            self._holder_pk,
-        )
-
-        malware_detection.analyse_file(
-            key,
-            safe_callback=self.malware_callbacks["safe"],
-            unknown_callback=self.malware_callbacks["unknown"],
-            unsafe_callback=self.malware_callbacks["unsafe"],
-            **self._malware_kwargs(),
-        )
+        try:
+            malware_detection.analyse_file(
+                stored_path,
+                safe_callback=self.malware_callbacks["safe"],
+                unknown_callback=self.malware_callbacks["unknown"],
+                unsafe_callback=self.malware_callbacks["unsafe"],
+                **self._malware_kwargs(),
+            )
+        except Exception:
+            with transaction.atomic():
+                failed = (
+                    models.ChatConversationAttachment.objects.select_for_update()
+                    .filter(
+                        pk=attachment.pk,
+                        upload_state=AttachmentStatus.ANALYZING,
+                    )
+                    .first()
+                )
+                if failed is not None:
+                    failed.delete()
+                    transaction.on_commit(
+                        partial(_bulk_delete_s3_blobs, {stored_path}), robust=True
+                    )
+            raise
 
         capture_event(
             "item_uploaded_backend",
@@ -238,6 +282,9 @@ class BaseAttachmentViewSet(
 
         serializer = self.get_serializer(attachment)
         return Response(serializer.data, status=status.HTTP_201_CREATED)
+
+    def _store_backend_attachment(self, fields):
+        return models.ChatConversationAttachment.objects.create(**fields)
 
 
 class ChatConversationAttachmentViewSet(BaseAttachmentViewSet):
@@ -277,7 +324,7 @@ class ChatProjectAttachmentViewSet(  # pylint: disable=too-many-ancestors
             super().get_queryset().filter(Q(conversion_from__isnull=True) | Q(conversion_from=""))
         )
 
-    def _enforce_caps(self, content_type: str | None) -> None:
+    def _enforce_caps(self, content_type: str | None, replacing=None) -> None:
         """Reject the upload if the project is at the per-type cap.
 
         Counts ignore hidden markdown companion rows (`conversion_from` set) -
@@ -291,10 +338,24 @@ class ChatProjectAttachmentViewSet(  # pylint: disable=too-many-ancestors
         base_qs = models.ChatConversationAttachment.objects.filter(
             project_id=self._holder_pk
         ).filter(Q(conversion_from__isnull=True) | Q(conversion_from=""))
+        if replacing is not None:
+            base_qs = base_qs.exclude(pk=replacing).exclude(replaces_id=replacing)
+
+        base_qs = base_qs.exclude(
+            replaces__isnull=False,
+            upload_state__in=[
+                AttachmentStatus.SUSPICIOUS,
+                AttachmentStatus.FILE_TOO_LARGE_TO_ANALYZE,
+            ],
+        )
 
         if is_image:
             cap = settings.PROJECT_IMAGES_MAX_COUNT
-            count = base_qs.filter(content_type__startswith=IMAGE_MIME_PREFIX).count()
+            count = (
+                base_qs.filter(content_type__startswith=IMAGE_MIME_PREFIX)
+                .exclude(replaces__content_type__startswith=IMAGE_MIME_PREFIX)
+                .count()
+            )
             if count >= cap:
                 raise ValidationError(
                     {
@@ -310,7 +371,13 @@ class ChatProjectAttachmentViewSet(  # pylint: disable=too-many-ancestors
             return
 
         cap = settings.PROJECT_FILES_MAX_COUNT
-        count = base_qs.exclude(content_type__startswith=IMAGE_MIME_PREFIX).count()
+        count = (
+            base_qs.exclude(content_type__startswith=IMAGE_MIME_PREFIX)
+            .filter(
+                Q(replaces__isnull=True) | Q(replaces__content_type__startswith=IMAGE_MIME_PREFIX)
+            )
+            .count()
+        )
         if count >= cap:
             raise ValidationError(
                 {
@@ -324,25 +391,110 @@ class ChatProjectAttachmentViewSet(  # pylint: disable=too-many-ancestors
                 }
             )
 
+    def _lock_project(self):
+        if (
+            not self.holder_model.objects.select_for_update()
+            .filter(pk=self._holder_pk, owner=self.request.user)
+            .exists()
+        ):
+            raise Http404
+
+    @transaction.atomic
     def perform_create(self, serializer):
-        """Override to enforce per-project file/image caps before record creation."""
+        """Reserve capacity for a presigned upload."""
+        self._lock_project()
         self._enforce_caps(serializer.validated_data.get("content_type"))
         super().perform_create(serializer)
 
-    @decorators.action(
-        detail=False,
-        methods=["post"],
-        url_path="backend-upload",
-        url_name="backend-upload",
-    )
-    def backend_upload_attachment(self, request, *args, **kwargs):
-        """Enforce caps before the (potentially expensive) S3 upload."""
-        self._check_holder_ownership()
-        # Peek at the multipart file's claimed type before the base view runs S3.
-        file_obj = request.data.get("file")
-        claimed_type = getattr(file_obj, "content_type", None) if file_obj else None
-        self._enforce_caps(claimed_type)
-        return super().backend_upload_attachment(request, *args, **kwargs)
+    @transaction.atomic
+    def _mark_for_scan(self, attachment, content_type, size):
+        self._lock_project()
+        self._enforce_caps(content_type, replacing=attachment.replaces_id or attachment.pk)
+        super()._mark_for_scan(attachment, content_type, size)
+
+    @transaction.atomic
+    def _store_backend_attachment(self, fields):
+        self._lock_project()
+        self._enforce_caps(fields["content_type"])
+        return super()._store_backend_attachment(fields)
+
+    @decorators.action(detail=True, methods=["post"], url_path="replace")
+    def replace(self, request, *args, **kwargs):
+        """Upload a candidate without removing the currently available file."""
+        original = self.get_object()
+        if "file" in request.data:
+            return self._upload_via_backend(
+                request, create_attachment=partial(self._stage_replacement, original.pk)
+            )
+
+        serializer = self.create_serializer_class(
+            data=request.data, context=self.get_serializer_context()
+        )
+        serializer.is_valid(raise_exception=True)
+        attachment = self._stage_replacement(
+            original.pk,
+            {
+                **serializer.validated_data,
+                "project_id": self._holder_pk,
+                "upload_state": AttachmentStatus.PENDING,
+                "key": self._upload_key(serializer.validated_data["file_name"]),
+            },
+        )
+        return Response(
+            self.create_serializer_class(attachment, context=self.get_serializer_context()).data,
+            status=status.HTTP_201_CREATED,
+        )
+
+    @decorators.action(detail=True, methods=["post"], url_path="cancel-replacement")
+    @transaction.atomic
+    def cancel_replacement(self, request, *args, **kwargs):
+        """Cancel a reserved upload only while it has not started scanning."""
+        self._lock_project()
+        candidate = (
+            self.get_queryset()
+            .select_for_update()
+            .filter(
+                pk=self.kwargs[self.lookup_url_kwarg or self.lookup_field],
+                replaces__isnull=False,
+                upload_state=AttachmentStatus.PENDING,
+            )
+            .first()
+        )
+        if candidate is not None:
+            delete_project_attachment(candidate, defer_storage=True)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+    @transaction.atomic
+    def _stage_replacement(self, original_id, fields):
+        self._lock_project()
+        original = (
+            self.get_queryset()
+            .select_for_update()
+            .filter(pk=original_id, replaces__isnull=True)
+            .first()
+        )
+        if original is None:
+            raise Http404
+        candidate = self.get_queryset().filter(replaces=original).first()
+        if candidate:
+            stage_limit = (
+                settings.AWS_S3_UPLOAD_POLICY_EXPIRATION
+                if candidate.upload_state == AttachmentStatus.PENDING
+                else settings.CELERY_TASK_TIME_LIMIT + 60
+            )
+            still_processing = candidate.upload_state in (
+                AttachmentStatus.PENDING,
+                AttachmentStatus.ANALYZING,
+            )
+            if still_processing and candidate.updated_at >= timezone.now() - timedelta(
+                seconds=stage_limit
+            ):
+                raise ValidationError(
+                    {"file": "A replacement is still being transferred or scanned."}
+                )
+            delete_project_attachment(candidate, defer_storage=True)
+        self._enforce_caps(fields["content_type"], replacing=original.pk)
+        return models.ChatConversationAttachment.objects.create(replaces=original, **fields)
 
     @decorators.action(detail=True, methods=["post"], url_path="reindex")
     def reindex(self, request, *args, **kwargs):
@@ -366,72 +518,24 @@ class ChatProjectAttachmentViewSet(  # pylint: disable=too-many-ancestors
         attachment.index_state = AttachmentIndexState.INDEXING
         attachment.processing_error = None
         attachment.save(update_fields=["index_state", "processing_error", "updated_at"])
-
-        index_project_attachment_task.delay(attachment.pk)
+        try:
+            index_project_attachment_task.delay(attachment.pk)
+        except Exception:  # pylint: disable=broad-except
+            logger.exception("Could not schedule project attachment indexing for %s", attachment.pk)
+            attachment.index_state = AttachmentIndexState.FAILED
+            attachment.processing_error = "Indexing could not be scheduled."
+            attachment.save(update_fields=["index_state", "processing_error", "updated_at"])
+            return Response(
+                {"detail": attachment.processing_error}, status=status.HTTP_503_SERVICE_UNAVAILABLE
+            )
 
         serializer = self.get_serializer(attachment)
         return Response(serializer.data, status=status.HTTP_200_OK)
 
     @transaction.atomic
     def perform_destroy(self, instance):
-        """Delete the attachment, its companion markdown row, S3 blob, and RAG document.
-
-        Order: RAG document → S3 (original + companion blobs) → companion DB
-        row → original DB row. Each step is best-effort: failures are logged
-        but never block the user-facing delete, so a brief Albert / S3 hiccup
-        can never strand a DB row the user cannot remove. Trade-off accepted:
-        orphaned RAG / S3 storage on partial failure.
-
-        Companion handling: non-text uploads carry a hidden `text/markdown`
-        attachment row produced at index time (`conversion_from = original.key`,
-        distinct S3 key suffixed with `.md`). Both blobs are deleted via
-        `_bulk_delete_s3_blobs` (set semantics deduplicate any historical rows
-        that still share a key with the original); the companion DB row is
-        then dropped explicitly so it doesn't outlive the original. Text-only
-        uploads have no companion - the bulk filter below is a no-op for them.
-        """
-        if (
-            not models.ChatProject.objects.select_for_update()
-            .filter(pk=instance.project_id)
-            .exists()
-        ):
-            return
-        try:
-            instance.refresh_from_db(
-                from_queryset=models.ChatConversationAttachment.objects.select_for_update()
-            )
-        except models.ChatConversationAttachment.DoesNotExist:
-            return
-
-        if instance.rag_document_id and instance.project and instance.project.collection_id:
-            try:
-                backend_class = import_string(settings.RAG_DOCUMENT_SEARCH_BACKEND)
-                backend = backend_class(collection_id=instance.project.collection_id)
-                backend.delete_document(instance.rag_document_id)
-            except Exception:  # pylint: disable=broad-except
-                logger.exception(
-                    "Failed to delete RAG document %s from collection %s",
-                    instance.rag_document_id,
-                    instance.project.collection_id,
-                )
-
-        # Companion blobs live at their own S3 keys (since the indexing-time
-        # distinct-key change), so collect them up-front and bulk-delete with
-        # the original. Set semantics dedup any historical rows that still
-        # reuse the original's key.
-        companion_qs = models.ChatConversationAttachment.objects.filter(
-            project_id=instance.project_id,
-            conversion_from=instance.key,
-        )
-        keys_to_delete = {instance.key} | set(companion_qs.values_list("key", flat=True))
-        _bulk_delete_s3_blobs(keys_to_delete)
-
-        try:
-            companion_qs.delete()
-        except Exception:  # pylint: disable=broad-except
-            logger.exception(
-                "Failed to delete markdown companion for attachment %s (key=%s)",
-                instance.pk,
-                instance.key,
-            )
-        instance.delete()
+        """Remove an attachment and its associated storage and index entries."""
+        self._lock_project()
+        current = self.get_queryset().select_for_update().filter(pk=instance.pk).first()
+        if current is not None:
+            delete_project_attachment(current, defer_storage=True)
