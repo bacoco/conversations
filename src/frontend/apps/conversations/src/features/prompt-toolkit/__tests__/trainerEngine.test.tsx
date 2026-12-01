@@ -38,11 +38,7 @@ describe('the trainer, step by step', () => {
       mode: 'learn',
       showHome: false,
     });
-    useMainConversationStore.setState({
-      turns: [],
-      latestCompletedAssistantMessageId: null,
-      isAssistantResponding: false,
-    });
+    useMainConversationStore.getState().clear();
     useProfileStore.setState({ job: { id: 'rh', label: 'Gestionnaire RH' } });
     useCasesStore.setState({ done: {} });
     startTraining('rh-1');
@@ -136,11 +132,19 @@ describe('the trainer, step by step', () => {
     expect(field).toBe(`${CASE.goodRequest}\n\n${CASE.material}`);
     expect(trainer().placed).toBe('good');
     act(() => {
+      trainer().update({
+        submission: {
+          conversationId: 'exercise-chat',
+          requestId: 'exercise-request',
+        },
+      });
       useMainConversationStore.setState({
         turns: [
           { role: 'user', text: field },
           { role: 'assistant', text: 'Le délai est de 72 heures.' },
         ],
+        conversationId: 'exercise-chat',
+        latestCompletedAssistantRequestId: 'exercise-request',
         latestCompletedAssistantMessageId: 'a1',
         isAssistantResponding: false,
       });
@@ -148,6 +152,50 @@ describe('the trainer, step by step', () => {
     rerender();
     expect(trainer()).toMatchObject({ step: 'verify', unfound: ['72'] });
   });
+
+  it('lets a placed exercise be selected again after changing chats or restoring an older session', () => {
+    trainer().update({ step: 'compare', placed: 'mine', mine: 'Ma demande' });
+    const { result } = renderHook(() => useTrainer('French'));
+    expect(result.current.placed).toBeNull();
+    act(() => result.current.useMine());
+    expect(result.current.placed).toBe('mine');
+    expect(field).toBe(`Ma demande\n\n${CASE.material}`);
+    act(() =>
+      useMainConversationStore.setState({ conversationId: 'other-chat' }),
+    );
+    expect(result.current.placed).toBeNull();
+  });
+
+  it.each([
+    { conversationId: 'another-chat', requestId: 'exercise-request' },
+    { conversationId: 'exercise-chat', requestId: 'ordinary-request' },
+  ])(
+    'stays on compare after the unrelated answer in $conversationId ($requestId)',
+    ({ conversationId, requestId }) => {
+      trainer().update({ step: 'compare' });
+      const { result } = renderHook(() => useTrainer('French'));
+      act(() => result.current.useGood());
+      act(() => {
+        trainer().update({
+          submission: {
+            conversationId: 'exercise-chat',
+            requestId: 'exercise-request',
+          },
+        });
+        useMainConversationStore.getState().publish({
+          turns: [
+            { role: 'user', text: 'Autre demande' },
+            { role: 'assistant', text: 'Autre réponse' },
+          ],
+          conversationId,
+          latestCompletedAssistantRequestId: requestId,
+          latestCompletedAssistantMessageId: 'another-answer',
+          isAssistantResponding: false,
+        });
+      });
+      expect(trainer().step).toBe('compare');
+    },
+  );
 
   it('« J’ai vérifié »: the case is done, the next one of the job is offered', () => {
     useTrainerStore.getState().update({ step: 'verify' });

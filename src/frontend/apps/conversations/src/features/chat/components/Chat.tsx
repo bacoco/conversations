@@ -4,6 +4,7 @@ import {
   FileUIPart,
   SourceUrlUIPart,
   UIMessage,
+  generateId,
   getToolName,
   isToolUIPart,
 } from 'ai';
@@ -62,6 +63,7 @@ import {
 } from '@/features/chat/components/reindexErrorMessages';
 import { getMessageText } from '@/features/chat/utils/getMessageText';
 import { usePromptToolkitStore } from '@/features/prompt-toolkit';
+import { useTrainerStore } from '@/features/prompt-toolkit/stores/useTrainerStore';
 import { useMainConversationStore } from '@/features/prompt-toolkit/stores/useMainConversationStore';
 import { useSourcePanelAnchor } from '@/features/sources-panel';
 import { useClipboard } from '@/hook';
@@ -233,6 +235,7 @@ export const Chat = ({
   const lastSubmissionRef = useRef<{
     input: string;
     files: FileList | null;
+    exerciseRequestId?: string;
   } | null>(null);
   // Whether anything has been sent into the conversation currently loaded. Once
   // it has, the client is authoritative and a fetched snapshot must not replace
@@ -327,11 +330,26 @@ export const Chat = ({
   // go back to a new conversation instead of failing on every message. A
   // message the user was sending goes into that new conversation.
   const leaveDeletedConversation = (
-    pending?: { input: string; files: FileList | null },
+    pending?: {
+      input: string;
+      files: FileList | null;
+      exerciseRequestId?: string;
+    },
     autoSubmit = true,
   ) => {
     if (pending && (pending.input.trim() || pending.files?.length)) {
       const projectId = conversationProjectIdRef.current;
+      const trainer = useTrainerStore.getState();
+      if (
+        trainer.step === 'compare' &&
+        trainer.submission &&
+        trainer.submission.conversationId === conversationId &&
+        trainer.submission.requestId === (pending.exerciseRequestId ?? null)
+      ) {
+        trainer.update({
+          submission: { conversationId: null, requestId: null },
+        });
+      }
       setProjectId(projectId);
       setPendingChat(pending.input, pending.files, { autoSubmit });
       showToast(
@@ -499,15 +517,22 @@ export const Chat = ({
     getMessageText(latestMainMessage).trim()
       ? latestMainMessage.id
       : null;
+  const latestCompletedAssistantRequestId = latestCompletedAssistantMessageId
+    ? (messages.findLast((message) => message.role === 'user')?.id ?? null)
+    : null;
   useEffect(() => {
     publishMainConversation({
       turns: mainConversationTurns,
+      conversationId: conversationId ?? null,
       latestCompletedAssistantMessageId,
+      latestCompletedAssistantRequestId,
       isAssistantResponding,
     });
   }, [
     isAssistantResponding,
+    conversationId,
     latestCompletedAssistantMessageId,
+    latestCompletedAssistantRequestId,
     mainConversationTurns,
     publishMainConversation,
   ]);
@@ -887,6 +912,13 @@ export const Chat = ({
     }
     return () => {
       activeConversationIdRef.current = null;
+      const trainer = useTrainerStore.getState();
+      if (
+        trainer.submission?.conversationId === (conversationId ?? null) &&
+        !trainer.submission.requestId
+      ) {
+        trainer.update({ placed: null, submission: null });
+      }
     };
   }, [conversationId]);
 
@@ -1082,9 +1114,19 @@ export const Chat = ({
     text: string,
     attachments: Attachment[],
     keepComposer = false,
+    exerciseRequestId?: string,
   ) => {
     hasSentRef.current = true;
-    void sendMessage({ text, files: toFileParts(attachments) });
+    const files = toFileParts(attachments);
+    if (exerciseRequestId) {
+      void sendMessage({
+        id: exerciseRequestId,
+        role: 'user',
+        parts: [...files, { type: 'text', text }],
+      });
+    } else {
+      void sendMessage({ text, files });
+    }
     if (!keepComposer) {
       setInput('');
     }
@@ -1095,6 +1137,17 @@ export const Chat = ({
     if (submitLockRef.current) {
       return;
     }
+    const trainer = useTrainerStore.getState();
+    const placement =
+      messageOverride === undefined &&
+      !shouldRetry &&
+      trainer.step === 'compare' &&
+      !trainer.paused &&
+      trainer.submission !== null &&
+      !trainer.submission.requestId &&
+      trainer.submission.conversationId === (conversationId ?? null)
+        ? trainer.submission
+        : null;
     submitLockRef.current = true;
     try {
       // Sending before the history lands would leave the fetched messages
@@ -1103,14 +1156,17 @@ export const Chat = ({
       // submissions would otherwise wait here and resume on the same input.
       await historyFetchRef.current;
       if (activeConversationIdRef.current === conversationId) {
-        await runSubmit(messageOverride);
+        await runSubmit(messageOverride, placement);
       }
     } finally {
       submitLockRef.current = false;
     }
   };
 
-  const runSubmit = async (messageOverride?: string) => {
+  const runSubmit = async (
+    messageOverride: string | undefined,
+    placement: ReturnType<typeof useTrainerStore.getState>['submission'],
+  ) => {
     const message = messageOverride ?? input;
     // A question suggested by the right panel is a clean text submission: it
     // must not accidentally carry a file selected in the composer.
@@ -1170,6 +1226,11 @@ export const Chat = ({
           targetConversationId: created.id,
         });
         setHasProjectInstructions(checkProjectHasInstructions());
+        if (placement && useTrainerStore.getState().submission === placement) {
+          useTrainerStore.getState().update({
+            submission: { conversationId: created.id, requestId: null },
+          });
+        }
         setProjectId(null);
         activeConversationIdRef.current = null;
         void navigate(`/chat/${created.id}`);
@@ -1192,11 +1253,25 @@ export const Chat = ({
     }
 
     setChatErrorType('generic');
-    lastSubmissionRef.current = { input: message, files: messageFiles };
+    const keepComposer = messageOverride !== undefined;
+    let exerciseRequestId =
+      shouldRetry && !keepComposer
+        ? lastSubmissionRef.current?.exerciseRequestId
+        : undefined;
+    if (placement && useTrainerStore.getState().submission === placement) {
+      exerciseRequestId = generateId();
+      useTrainerStore.getState().update({
+        submission: { conversationId, requestId: exerciseRequestId },
+      });
+    }
+    lastSubmissionRef.current = {
+      input: message,
+      files: messageFiles,
+      exerciseRequestId,
+    };
 
     // A message sent from the right panel leaves the user's draft and files.
-    const keepComposer = messageOverride !== undefined;
-    send(message, attachments, keepComposer);
+    send(message, attachments, keepComposer, exerciseRequestId);
     if (keepComposer) {
       return;
     }

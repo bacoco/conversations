@@ -10,6 +10,8 @@ import type { ConversationContextTurn } from '../coach/coachApi';
  */
 interface MainConversationState {
   turns: ConversationContextTurn[];
+  conversationId: string | null;
+  latestCompletedAssistantRequestId: string | null;
   /** Set only once the latest assistant message is fully finished. */
   latestCompletedAssistantMessageId: string | null;
   isAssistantResponding: boolean;
@@ -17,6 +19,8 @@ interface MainConversationState {
   sendQuestion: ((question: string) => void) | null;
   publish: (state: {
     turns: ConversationContextTurn[];
+    conversationId?: string | null;
+    latestCompletedAssistantRequestId?: string | null;
     latestCompletedAssistantMessageId: string | null;
     isAssistantResponding: boolean;
   }) => void;
@@ -26,6 +30,8 @@ interface MainConversationState {
 
 const initialState = {
   turns: [] as ConversationContextTurn[],
+  conversationId: null,
+  latestCompletedAssistantRequestId: null,
   latestCompletedAssistantMessageId: null,
   isAssistantResponding: false,
   sendQuestion: null,
@@ -34,10 +40,17 @@ const initialState = {
 export const useMainConversationStore = create<MainConversationState>()(
   (set, get) => ({
     ...initialState,
-    publish: (state) => set(state),
+    publish: (state) =>
+      set({
+        conversationId: null,
+        latestCompletedAssistantRequestId: null,
+        ...state,
+      }),
     clear: () =>
       set({
         turns: [],
+        conversationId: null,
+        latestCompletedAssistantRequestId: null,
         latestCompletedAssistantMessageId: null,
         isAssistantResponding: false,
       }),

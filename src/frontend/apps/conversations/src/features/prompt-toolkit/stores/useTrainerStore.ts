@@ -33,6 +33,10 @@ interface TrainerCase {
   points: boolean[];
   /** The good or the user's request was put in the field, to send. */
   placed: 'good' | 'mine' | null;
+  submission: {
+    conversationId: string | null;
+    requestId: string | null;
+  } | null;
   /** Figures of the answer found nowhere in the case's texts. */
   unfound: string[];
   /** The user's ticks on what to check in the answer. */
@@ -57,6 +61,7 @@ const EMPTY: TrainerCase = {
   mine: '',
   points: [],
   placed: null,
+  submission: null,
   unfound: [],
   checks: {},
 };
@@ -75,6 +80,15 @@ export const useTrainerStore = create<TrainerState>()(
     {
       name: 'nestor-trainer',
       storage: createJSONStorage(() => sessionStorage),
+      merge: (persisted, current) => {
+        const saved = persisted as Partial<TrainerCase> | undefined;
+        return {
+          ...current,
+          ...saved,
+          placed: saved?.submission?.requestId ? (saved.placed ?? null) : null,
+          submission: saved?.submission?.requestId ? saved.submission : null,
+        };
+      },
       partialize: (state): TrainerCase => ({
         caseId: state.caseId,
         step: state.step,
@@ -85,6 +99,7 @@ export const useTrainerStore = create<TrainerState>()(
         mine: state.mine,
         points: state.points,
         placed: state.placed,
+        submission: state.submission,
         unfound: state.unfound,
         checks: state.checks,
       }),

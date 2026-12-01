@@ -153,14 +153,30 @@ export const useTrainer = (language: string) => {
   const useGood = useCallback(() => {
     if (!item) return;
     setField(withMaterial(item.goodRequest));
-    update({ placed: 'good' });
+    update({
+      placed: 'good',
+      submission: {
+        conversationId: useMainConversationStore.getState().conversationId,
+        requestId: null,
+      },
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [item, material, update]);
 
   const useMine = useCallback(() => {
-    update({ placed: 'mine' });
+    if (!usePromptToolkitStore.getState().chatInput.trim() && state.mine) {
+      setField(withMaterial(state.mine));
+    }
+    update({
+      placed: 'mine',
+      submission: {
+        conversationId: useMainConversationStore.getState().conversationId,
+        requestId: null,
+      },
+    });
     focusFieldStart();
-  }, [update]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.mine, material, update]);
 
   // The answer to the request sent: what to check in it.
   const answerId = useMainConversationStore(
@@ -169,12 +185,25 @@ export const useTrainer = (language: string) => {
   const isResponding = useMainConversationStore(
     (main) => main.isAssistantResponding,
   );
+  const answeredRequest = useMainConversationStore(
+    (main) => main.latestCompletedAssistantRequestId,
+  );
+  const conversationId = useMainConversationStore(
+    (main) => main.conversationId,
+  );
   useEffect(() => {
     const now = useTrainerStore.getState();
-    if (now.step !== 'compare' || !now.placed || !answerId || isResponding) {
+    if (
+      now.step !== 'compare' ||
+      !now.placed ||
+      !answerId ||
+      isResponding ||
+      !answeredRequest ||
+      now.submission?.requestId !== answeredRequest ||
+      now.submission.conversationId !== conversationId
+    )
       return;
-    }
-    const turns = useMainConversationStore.getState().turns;
+    const { turns } = useMainConversationStore.getState();
     const answer = turns.findLast((turn) => turn.role === 'assistant')?.text;
     const sent = turns.findLast((turn) => turn.role === 'user')?.text ?? '';
     if (!answer) return;
@@ -183,7 +212,7 @@ export const useTrainer = (language: string) => {
       unfound: unfoundNumbers(answer, [material, sent]),
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [answerId, isResponding]);
+  }, [answerId, answeredRequest, conversationId, isResponding]);
 
   // A finished case closes once the user goes elsewhere: back in the
   // coach, the thread, not « Bravo » again.
@@ -234,6 +263,8 @@ export const useTrainer = (language: string) => {
 
   return {
     ...state,
+    placed:
+      state.submission?.conversationId === conversationId ? state.placed : null,
     item,
     busy,
     notice,

@@ -22,6 +22,9 @@ import { ToastProvider } from '@/components/ToastProvider';
 import { getConversation } from '@/features/chat/api/useConversation';
 import { usePendingChatStore } from '@/features/chat/stores/usePendingChatStore';
 
+import { useMainConversationStore } from '@/features/prompt-toolkit/stores/useMainConversationStore';
+import { useTrainerStore } from '@/features/prompt-toolkit/stores/useTrainerStore';
+
 import { Chat } from '../Chat';
 
 // jsdom implements no scrolling; the component scrolls to the latest message.
@@ -275,6 +278,164 @@ describe('Chat message ownership', () => {
       ]),
     );
     expect(chatPostCount(fetchAPIMock)).toBe(1);
+  });
+
+  it('binds a first exercise submission to the newly created conversation and its answer', async () => {
+    const trainer = useTrainerStore.getState();
+    trainer.start('rh-1', 'coach');
+    trainer.update({
+      step: 'compare',
+      placed: 'good',
+      submission: { conversationId: null, requestId: null },
+    });
+    createConversationMock.mockResolvedValueOnce({ id: 'exercise-chat' });
+    getConversationMock.mockResolvedValue({ messages: [] });
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <MemoryRouter>
+        <QueryClientProvider client={client}>
+          <CunninghamProvider>
+            <ToastProvider>
+              <Suspense fallback={null}>
+                <Routes>
+                  <Route
+                    path="/"
+                    element={<Chat initialConversationId={undefined} />}
+                  />
+                  <Route
+                    path="/chat/exercise-chat"
+                    element={<Chat initialConversationId="exercise-chat" />}
+                  />
+                </Routes>
+              </Suspense>
+            </ToastProvider>
+          </CunninghamProvider>
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+    try {
+      await ask('First exercise draft, with an edit');
+      await waitFor(() => {
+        const submission = useTrainerStore.getState().submission;
+        expect(submission).toMatchObject({
+          conversationId: 'exercise-chat',
+          requestId: expect.any(String),
+        });
+        const main = useMainConversationStore.getState();
+        expect(main.conversationId).toBe('exercise-chat');
+        expect(main.latestCompletedAssistantRequestId).toBe(
+          submission?.requestId,
+        );
+      });
+      expect(chatPostCount(fetchAPIMock)).toBe(1);
+    } finally {
+      trainer.stop();
+    }
+  });
+
+  it('never marks an exercise when retrying a failed question sent from the panel', async () => {
+    const trainer = useTrainerStore.getState();
+    trainer.start('rh-1', 'coach');
+    trainer.update({
+      step: 'compare',
+      placed: 'good',
+      submission: { conversationId: 'conv-1', requestId: null },
+    });
+    getConversationMock.mockResolvedValue({ messages: [] });
+    const cooldown = {
+      ok: true,
+      json: () => Promise.resolve({ cooldown_seconds: 0 }),
+    };
+    fetchAPIMock.mockImplementation((url: string) =>
+      url.startsWith('chat-cooldown')
+        ? Promise.resolve(cooldown)
+        : Promise.resolve(new Response('Fixture failure', { status: 500 })),
+    );
+    renderChat();
+    try {
+      await waitFor(() =>
+        expect(useMainConversationStore.getState().sendQuestion).not.toBeNull(),
+      );
+      await act(async () => {
+        useMainConversationStore
+          .getState()
+          .sendQuestion?.('Une question du panneau.');
+      });
+      const retry = await screen.findByRole('button', { name: 'Retry' });
+      expect(useTrainerStore.getState().submission?.requestId).toBeNull();
+
+      fetchAPIMock.mockImplementation((url: string) =>
+        url.startsWith('chat-cooldown')
+          ? Promise.resolve(cooldown)
+          : Promise.resolve({ ok: true, body: streamOf(ANSWER_STREAM) }),
+      );
+      await userEvent.click(retry);
+      await waitFor(() =>
+        expect(
+          useMainConversationStore.getState().latestCompletedAssistantRequestId,
+        ).not.toBeNull(),
+      );
+      expect(useTrainerStore.getState().submission?.requestId).toBeNull();
+    } finally {
+      trainer.stop();
+    }
+  });
+
+  it('never marks an exercise selected after an ordinary composer submission started', async () => {
+    const trainer = useTrainerStore.getState();
+    trainer.start('rh-1', 'coach');
+    trainer.update({ step: 'compare' });
+    const history = Promise.withResolvers<{ messages: [] }>();
+    getConversationMock.mockReturnValue(history.promise);
+
+    renderChat();
+    try {
+      await ask('Une demande envoyée avant le placement.');
+      expect(chatPostCount(fetchAPIMock)).toBe(0);
+      act(() =>
+        trainer.update({
+          placed: 'good',
+          submission: { conversationId: 'conv-1', requestId: null },
+        }),
+      );
+      await act(async () => history.resolve({ messages: [] }));
+      await waitFor(() =>
+        expect(
+          useMainConversationStore.getState().latestCompletedAssistantRequestId,
+        ).not.toBeNull(),
+      );
+      expect(useTrainerStore.getState().submission?.requestId).toBeNull();
+    } finally {
+      trainer.stop();
+    }
+  });
+
+  it('releases an unsent exercise placement when its composer is left', async () => {
+    const trainer = useTrainerStore.getState();
+    trainer.start('rh-1', 'coach');
+    trainer.update({ step: 'compare' });
+    getConversationMock.mockResolvedValue({ messages: [] });
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const { rerender } = render(chatTree('conv-1', client));
+    try {
+      await screen.findByRole('textbox');
+      act(() =>
+        trainer.update({
+          placed: 'good',
+          submission: { conversationId: 'conv-1', requestId: null },
+        }),
+      );
+      rerender(chatTree('conv-2', client));
+      rerender(chatTree('conv-1', client));
+      expect(useTrainerStore.getState().placed).toBeNull();
+      expect(useTrainerStore.getState().submission).toBeNull();
+    } finally {
+      trainer.stop();
+    }
   });
 
   it('creates only one conversation while the first creation is pending', async () => {
