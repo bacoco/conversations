@@ -1,4 +1,5 @@
 import {
+  CHAT_MAX_CONVERSATIONS,
   NEW_CHAT_KEY,
   messagesOf,
   pendingRounds,
@@ -8,7 +9,9 @@ import {
 const store = () => useNestorChatStore.getState();
 
 describe('useNestorChatStore', () => {
-  beforeEach(() => useNestorChatStore.setState({ chats: {} }));
+  beforeEach(() =>
+    useNestorChatStore.setState({ chats: {}, erasedAnswers: {} }),
+  );
 
   it('posts messages in the current action, a new action after beginAction', () => {
     store().post('c1', { kind: 'hint', hint: 'write-first' });
@@ -58,6 +61,17 @@ describe('useNestorChatStore', () => {
     store().adopt(NEW_CHAT_KEY, 'c2');
     expect(messagesOf(store().chats, 'c2')).toHaveLength(1);
     expect(messagesOf(store().chats, NEW_CHAT_KEY)).toHaveLength(1);
+  });
+
+  it('keeps every real thread when an empty demo thread is erased', () => {
+    for (let index = 0; index < CHAT_MAX_CONVERSATIONS; index += 1) {
+      store().post(`real-${index}`, { kind: 'reply', text: 'Témoin' });
+    }
+    const before = store().chats;
+
+    store().clear('demo', 'previous-answer');
+
+    expect(store().chats).toEqual(before);
   });
 
   it('marks an event undone without removing it', () => {

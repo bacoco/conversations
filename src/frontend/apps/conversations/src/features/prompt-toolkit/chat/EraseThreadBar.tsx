@@ -1,9 +1,6 @@
 import { useTranslation } from 'react-i18next';
 import styled from 'styled-components';
 
-import { useConversationRouteId } from '@/utils';
-
-import { NEW_CHAT_KEY, useNestorChatStore } from '../stores/useNestorChatStore';
 import { usePromptToolkitStore } from '../stores/usePromptToolkitStore';
 
 import { C } from './ui';
@@ -32,12 +29,17 @@ const Bar = styled.div`
 `;
 
 /** The coach's bin asks once: « Effacer le fil de Nestor ? Oui / Non ». */
-export const EraseThreadBar = () => {
+export const EraseThreadBar = ({
+  threadKey,
+  onErase,
+}: {
+  threadKey: string;
+  onErase: () => void;
+}) => {
   const { t } = useTranslation();
-  const conversationId = useConversationRouteId();
-  const asked = usePromptToolkitStore((state) => state.eraseAsked);
-  if (!asked) return null;
-  const done = () => usePromptToolkitStore.setState({ eraseAsked: false });
+  const requestedKey = usePromptToolkitStore((state) => state.eraseThreadKey);
+  if (requestedKey !== threadKey) return null;
+  const done = () => usePromptToolkitStore.setState({ eraseThreadKey: null });
   return (
     <Bar
       role="group"
@@ -47,8 +49,10 @@ export const EraseThreadBar = () => {
       <button
         type="button"
         onClick={() => {
-          useNestorChatStore.getState().clear(conversationId ?? NEW_CHAT_KEY);
-          done();
+          if (usePromptToolkitStore.getState().eraseThreadKey === threadKey) {
+            onErase();
+            done();
+          }
         }}
       >
         {t('Yes, erase it')}

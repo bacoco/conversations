@@ -63,7 +63,11 @@ export const useAfterAnswer = (enabled: boolean, language: string) => {
       controller.signal,
       standardLabels.split('\n'),
     )
-      .then((groups) => setNext({ answerId: id, status: 'ready', groups }))
+      .then((groups) => {
+        if (!controller.signal.aborted) {
+          setNext({ answerId: id, status: 'ready', groups });
+        }
+      })
       .catch(() => {
         if (!controller.signal.aborted) {
           setNext({ answerId: id, status: 'error', groups: [] });
@@ -73,10 +77,27 @@ export const useAfterAnswer = (enabled: boolean, language: string) => {
 
   // Each completed answer: the next questions are prepared at once.
   useEffect(() => {
-    if (enabled && !isResponding && answerId && next.answerId !== answerId) {
+    if (!enabled) {
+      nextControllerRef.current?.abort();
+      return;
+    }
+    const interrupted =
+      next.status === 'loading' && nextControllerRef.current?.signal.aborted;
+    if (
+      !isResponding &&
+      answerId &&
+      (next.answerId !== answerId || interrupted)
+    ) {
       prepareNext();
     }
-  }, [enabled, isResponding, answerId, next.answerId, prepareNext]);
+  }, [
+    enabled,
+    isResponding,
+    answerId,
+    next.answerId,
+    next.status,
+    prepareNext,
+  ]);
 
   const isCurrent = (id: string | null) => !!answerId && id === answerId;
   const turns = useMainConversationStore((state) => state.turns);

@@ -1,8 +1,10 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
+import { checkRequest, parseRequestCheck } from '../chat/nestorChatApi';
 import { CoachPanel } from '../components/CoachPanel';
+import { DEMO_KEY, useDemoStore } from '../stores/useDemoStore';
 import { useMainConversationStore } from '../stores/useMainConversationStore';
-import { useNestorChatStore } from '../stores/useNestorChatStore';
+import { messagesOf, useNestorChatStore } from '../stores/useNestorChatStore';
 import { usePromptToolkitStore } from '../stores/usePromptToolkitStore';
 import { useTrainerStore } from '../stores/useTrainerStore';
 
@@ -11,6 +13,7 @@ vi.mock('@/components/ToastProvider', () => ({
 }));
 vi.mock('../chat/nestorChatApi', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../chat/nestorChatApi')>()),
+  checkRequest: vi.fn(),
   suggestPistes: () =>
     Promise.resolve(['Invite l’équipe à la réunion de lancement']),
 }));
@@ -24,7 +27,12 @@ describe('the coach is one chat with Nestor', () => {
     Element.prototype.scrollIntoView = vi.fn();
   });
   beforeEach(() => {
+    useDemoStore.getState().stop();
     useNestorChatStore.setState({ chats: {} });
+    usePromptToolkitStore.setState({
+      eraseThreadKey: null,
+      showNestorSettings: false,
+    });
     usePromptToolkitStore.setState({ chatInput: '', setChatInput: vi.fn() });
     useMainConversationStore.setState({
       turns: [],
@@ -58,6 +66,72 @@ describe('the coach is one chat with Nestor', () => {
       act(() => useTrainerStore.getState().stop());
     },
   );
+
+  it.each(['header', 'settings'])(
+    'erases only the visible demo thread from the %s',
+    (surface) => {
+      const store = useNestorChatStore.getState();
+      store.post('c1', { kind: 'reply', text: 'Real conversation' });
+      store.post(DEMO_KEY, { kind: 'reply', text: 'Demo example' });
+      useDemoStore.getState().start('');
+      usePromptToolkitStore.setState({
+        eraseThreadKey: surface === 'header' ? DEMO_KEY : null,
+        showNestorSettings: surface === 'settings',
+      });
+      render(<CoachPanel />);
+
+      if (surface === 'settings') {
+        fireEvent.click(
+          screen.getByRole('button', { name: 'Erase only Nestor’s thread' }),
+        );
+      }
+      fireEvent.click(screen.getByRole('button', { name: 'Yes, erase it' }));
+
+      const { chats } = useNestorChatStore.getState();
+      expect(messagesOf(chats, 'c1')).toHaveLength(1);
+      expect(messagesOf(chats, DEMO_KEY)).toEqual([]);
+    },
+  );
+
+  it('drops the pending demo confirmation when the demo closes', () => {
+    const store = useNestorChatStore.getState();
+    store.post('c1', { kind: 'reply', text: 'Real conversation' });
+    store.post(DEMO_KEY, { kind: 'reply', text: 'Demo example' });
+    useDemoStore.getState().start('');
+    usePromptToolkitStore.setState({ eraseThreadKey: DEMO_KEY });
+    render(<CoachPanel />);
+
+    expect(screen.getByRole('button', { name: 'Yes, erase it' })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Quit the demo' }));
+
+    expect(screen.queryByRole('button', { name: 'Yes, erase it' })).toBeNull();
+    expect(messagesOf(useNestorChatStore.getState().chats, 'c1')).toHaveLength(
+      1,
+    );
+  });
+
+  it('keeps an erased thread empty when its pending analysis resolves', async () => {
+    const request =
+      Promise.withResolvers<Awaited<ReturnType<typeof checkRequest>>>();
+    vi.mocked(checkRequest).mockReturnValueOnce(request.promise);
+    usePromptToolkitStore.setState({
+      eraseThreadKey: 'c1',
+      chatInput: 'Planifier une réunion interne',
+    });
+    render(<CoachPanel />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Analyse my text' }));
+    expect(checkRequest).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole('button', { name: 'Yes, erase it' }));
+    const messages = () =>
+      messagesOf(useNestorChatStore.getState().chats, 'c1');
+    expect(messages()).toEqual([]);
+
+    await act(async () => {
+      request.resolve(parseRequestCheck({ message: 'Analyse tardive' }));
+    });
+    expect(messages()).toEqual([]);
+  });
 
   it('welcome, the fixed bar, and no mode tabs', () => {
     render(<CoachPanel />);

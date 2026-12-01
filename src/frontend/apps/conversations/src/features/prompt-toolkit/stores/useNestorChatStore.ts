@@ -17,6 +17,7 @@ interface NestorChat {
 
 interface NestorChatState {
   chats: Record<string, NestorChat>;
+  erasedAnswers: Record<string, string>;
   /** A new user action: what came before folds into one line. */
   beginAction: (key: string) => void;
   /** Adds a message; the rounds of earlier messages go away. */
@@ -34,7 +35,7 @@ interface NestorChatState {
   ) => void;
   /** The thread written before the conversation existed moves to it. */
   adopt: (from: string, to: string) => void;
-  clear: (key: string) => void;
+  clear: (key: string, answerId?: string | null) => void;
 }
 
 const EMPTY: NestorMessage[] = [];
@@ -69,6 +70,7 @@ const withChat = (
   keepRecent({
     ...chats,
     [key]: {
+      ...chats[key],
       ...change(chats[key] ?? { messages: [], action: 0, updatedAt: 0 }),
       updatedAt: Date.now(),
     },
@@ -90,6 +92,7 @@ export const useNestorChatStore = create<NestorChatState>()(
   persist(
     (set) => ({
       chats: {},
+      erasedAnswers: {},
       beginAction: (key) =>
         set((state) => ({
           chats: withChat(state.chats, key, (chat) => ({
@@ -155,11 +158,17 @@ export const useNestorChatStore = create<NestorChatState>()(
           delete chats[from];
           return { chats };
         }),
-      clear: (key) =>
+      clear: (key, answerId) =>
         set((state) => {
           const chats = { ...state.chats };
+          const erasedAnswers = { ...state.erasedAnswers };
           delete chats[key];
-          return { chats };
+          if (answerId) {
+            erasedAnswers[key] = answerId;
+          } else {
+            delete erasedAnswers[key];
+          }
+          return { chats, erasedAnswers };
         }),
     }),
     {

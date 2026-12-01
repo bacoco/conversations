@@ -14,6 +14,7 @@ import { useAuthQuery } from '@/features/auth';
 import { HEADER_HEIGHT } from '@/features/header/conf';
 import { useResponsiveStore } from '@/stores';
 
+import { useNestorThreadKey } from '../chat/useNestorThreadKey';
 import {
   useAiAvailability,
   useAiAvailable,
@@ -210,6 +211,13 @@ export const RightPanel = ({
   const { t, i18n } = useTranslation();
   const { isDesktop } = useResponsiveStore();
   const accountToolsWidth = useAccountToolsWidth();
+  const threadKey = useNestorThreadKey();
+  useEffect(() => {
+    const { eraseThreadKey } = usePromptToolkitStore.getState();
+    if (eraseThreadKey !== null && eraseThreadKey !== threadKey) {
+      usePromptToolkitStore.setState({ eraseThreadKey: null });
+    }
+  }, [threadKey]);
   // Nestor's welcome comes first, whatever section was last open.
   const welcomeShown = !usePromptToolkitStore((state) => state.hasSeenWelcome);
   const {
@@ -411,7 +419,8 @@ export const RightPanel = ({
           resetLabel={isNestorChat ? t('Erase Nestor’s thread') : undefined}
           onReset={
             isNestorChat
-              ? () => usePromptToolkitStore.setState({ eraseAsked: true })
+              ? () =>
+                  usePromptToolkitStore.setState({ eraseThreadKey: threadKey })
               : !showHome && !showFavorites
                 ? resetSection
                 : undefined

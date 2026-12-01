@@ -3,7 +3,6 @@ import { useTranslation } from 'react-i18next';
 import styled from 'styled-components';
 
 import { Icon } from '@/components';
-import { useConversationRouteId } from '@/utils';
 
 import { DIRECTIONS, INTERESTS, directionById } from '../jobs/directions';
 import { JOBS, jobById } from '../jobs/jobs';
@@ -15,7 +14,6 @@ import {
   UsualAudience,
   useCoachPrefsStore,
 } from '../stores/useCoachPrefsStore';
-import { NEW_CHAT_KEY, useNestorChatStore } from '../stores/useNestorChatStore';
 import { useProfileStore } from '../stores/useProfileStore';
 
 import { C } from './ui';
@@ -369,7 +367,13 @@ const Line = ({
 );
 
 /** Nestor's settings (E11): no bottom bar, back to the chat on top. */
-export const NestorSettings = ({ onClose }: { onClose: () => void }) => {
+export const NestorSettings = ({
+  onClose,
+  onErase,
+}: {
+  onClose: () => void;
+  onErase: () => void;
+}) => {
   const weeklyHidden = useCasesStore((state) => state.weeklyHidden);
   const setWeeklyHidden = useCasesStore((state) => state.setWeeklyHidden);
   const { t } = useTranslation();
@@ -380,7 +384,6 @@ export const NestorSettings = ({ onClose }: { onClose: () => void }) => {
   const setDirection = useProfileStore((state) => state.setDirection);
   const isBeginner = useProfileStore((state) => state.isBeginner);
   const setBeginner = useProfileStore((state) => state.setBeginner);
-  const conversationId = useConversationRouteId();
   const parts: { part: AutoPart; label: string; note: string }[] = [
     {
       part: 'autoPistes',
@@ -408,7 +411,7 @@ export const NestorSettings = ({ onClose }: { onClose: () => void }) => {
   const [confirming, setConfirming] = useState(false);
   const [restarting, setRestarting] = useState(false);
   const erase = () => {
-    useNestorChatStore.getState().clear(conversationId ?? NEW_CHAT_KEY);
+    onErase();
     setConfirming(false);
     onClose();
   };

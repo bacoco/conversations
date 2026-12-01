@@ -1,7 +1,12 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 
-import { NestorHeaderTools, NestorSettings } from '../chat/NestorSettings';
+import {
+  NestorHeaderTools,
+  NestorSettings as SettingsView,
+} from '../chat/NestorSettings';
+import { useNestorThreadKey } from '../chat/useNestorThreadKey';
 import { useCoachPrefsStore } from '../stores/useCoachPrefsStore';
+import { DEMO_KEY, useDemoStore } from '../stores/useDemoStore';
 import { messagesOf, useNestorChatStore } from '../stores/useNestorChatStore';
 import { useProfileStore } from '../stores/useProfileStore';
 import { usePromptToolkitStore } from '../stores/usePromptToolkitStore';
@@ -11,8 +16,19 @@ vi.mock('@/utils', async (importOriginal) => ({
   useConversationRouteId: () => 'c1',
 }));
 
+const NestorSettings = ({ onClose }: { onClose: () => void }) => {
+  const key = useNestorThreadKey();
+  return (
+    <SettingsView
+      onClose={onClose}
+      onErase={() => useNestorChatStore.getState().clear(key)}
+    />
+  );
+};
+
 describe('Nestor’s settings', () => {
   beforeEach(() => {
+    useDemoStore.getState().stop();
     useCoachPrefsStore.getState().reset();
     useNestorChatStore.setState({ chats: {} });
   });
@@ -48,6 +64,23 @@ describe('Nestor’s settings', () => {
     );
     fireEvent.click(screen.getByRole('button', { name: 'Yes, erase it' }));
     expect(thread()).toHaveLength(0);
+  });
+
+  it('erases the shown demo thread without touching the real conversation', () => {
+    useDemoStore.getState().start('');
+    const store = useNestorChatStore.getState();
+    store.post('c1', { kind: 'reply', text: 'Real conversation' });
+    store.post(DEMO_KEY, { kind: 'reply', text: 'Demo example' });
+    render(<NestorSettings onClose={vi.fn()} />);
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Erase only Nestor’s thread' }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Yes, erase it' }));
+
+    const { chats } = useNestorChatStore.getState();
+    expect(messagesOf(chats, 'c1')).toHaveLength(1);
+    expect(messagesOf(chats, DEMO_KEY)).toEqual([]);
   });
 
   it('never offers to analyse at a pause, and never promises to be right', () => {

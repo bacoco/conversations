@@ -32,7 +32,7 @@ export const NestorCoach = ({ isActive = true }: { isActive?: boolean }) => {
   const chat = useNestorChat(language);
   const trainer = useTrainer(language);
   const training = !!trainer.item && !trainer.paused;
-  useNestorAuto(chat, language);
+  useNestorAuto(chat, language, isActive);
   // « Essayer en mode démo »: each button explained right after its work.
   const demo = useDemoGuide(chat);
   // The guided tour flashes the buttons itself and speaks in the middle.
@@ -79,7 +79,13 @@ export const NestorCoach = ({ isActive = true }: { isActive?: boolean }) => {
   const close = useCloseMatches(chatInput, livePistes, trainer.item?.id);
 
   if (showSettings) {
-    return <NestorSettings onClose={() => setShowSettings(false)} />;
+    return (
+      <NestorSettings
+        key={chat.key}
+        onClose={() => setShowSettings(false)}
+        onErase={chat.clear}
+      />
+    );
   }
   return (
     <Box
@@ -87,7 +93,7 @@ export const NestorCoach = ({ isActive = true }: { isActive?: boolean }) => {
       $css="flex: 1; min-height: 0; position: relative; background: #ffffff;"
     >
       {demo.active && !touring && <DemoBand next={demo.next} />}
-      <EraseThreadBar />
+      <EraseThreadBar threadKey={chat.key} onErase={chat.clear} />
       {training ? (
         <TrainerView trainer={trainer} onSay={() => chat.setSheetOpen(true)} />
       ) : (

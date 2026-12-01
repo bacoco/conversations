@@ -10,7 +10,11 @@ import { NEW_CHAT_KEY, useNestorChatStore } from '../stores/useNestorChatStore';
 import type { NestorChat } from './useNestorChat';
 
 /** What Nestor does by himself, each part only when Auto allows it. */
-export const useNestorAuto = (chat: NestorChat, language: string) => {
+export const useNestorAuto = (
+  chat: NestorChat,
+  language: string,
+  isActive = true,
+) => {
   const conversationId = useConversationRouteId();
   const prefs = useCoachPrefsStore();
   const turns = useMainConversationStore((state) => state.turns);
@@ -55,7 +59,12 @@ export const useNestorAuto = (chat: NestorChat, language: string) => {
   // Advice after each answer, once per answer.
   // An answer belongs to a conversation: on the new page, the one still in
   // memory is the previous conversation's, never commented here.
-  const hasAnswer = !!conversationId && !!answerId && !isResponding;
+  const hasAnswer =
+    isActive &&
+    !!conversationId &&
+    !!answerId &&
+    !isResponding &&
+    answerId !== chat.erasedAnswerId;
   const advisedRef = useRef<string | null>(null);
   useEffect(() => {
     if (!hasAnswer || !answerId || !isAutoOn(prefs, 'autoAdvice')) return;
@@ -69,13 +78,14 @@ export const useNestorAuto = (chat: NestorChat, language: string) => {
 
   // Ways to go on, once the next questions are ready.
   const after = useAfterAnswer(
-    !!conversationId && isAutoOn(prefs, 'autoSuites'),
+    hasAnswer && isAutoOn(prefs, 'autoSuites'),
     language,
   );
   useEffect(() => {
     if (
-      !conversationId ||
+      !hasAnswer ||
       !answerId ||
+      !isAutoOn(prefs, 'autoSuites') ||
       after.next.status !== 'ready' ||
       after.next.answerId !== answerId
     )
@@ -86,5 +96,5 @@ export const useNestorAuto = (chat: NestorChat, language: string) => {
     );
     if (!known && after.next.groups.length)
       chat.postSuites(answerId, after.next.groups);
-  }, [conversationId, answerId, after.next, chat]);
+  }, [hasAnswer, answerId, after.next, chat, prefs]);
 };

@@ -92,7 +92,7 @@ describe('the direction and the work themes of the user', () => {
   });
 
   it('in Nestor’s settings: choose, untick, « Not specified »', () => {
-    render(<NestorSettings onClose={vi.fn()} />);
+    render(<NestorSettings onClose={vi.fn()} onErase={vi.fn()} />);
     const directions = screen.getByRole('combobox', { name: 'My direction' });
     expect(within(directions).getAllByRole('option')).toHaveLength(
       DIRECTIONS.length + 1,

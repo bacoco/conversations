@@ -1,8 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { useConversationRouteId } from '@/utils';
-
 import {
   CoachFollowUp,
   NextGroup,
@@ -17,10 +15,8 @@ import { useCasesStore } from '../learn/cases/casesProgress';
 import { LESSON_FOR_COMPETENCY } from '../learn/lessonForCompetency';
 import { useReward } from '../rewards/useReward';
 import { useCoachPrefsStore } from '../stores/useCoachPrefsStore';
-import { DEMO_KEY, useDemoStore } from '../stores/useDemoStore';
 import { useMainConversationStore } from '../stores/useMainConversationStore';
 import {
-  NEW_CHAT_KEY,
   actionOf,
   messagesOf,
   pendingRounds,
@@ -63,6 +59,7 @@ import type {
   TipState,
   UserVia,
 } from './types';
+import { useNestorThreadKey } from './useNestorThreadKey';
 
 export type BusyKind = BarAction | 'advice' | 'version' | 'reply';
 
@@ -191,12 +188,12 @@ const focusAssistantField = () =>
  */
 export const useNestorChat = (language: string) => {
   const { t, i18n } = useTranslation();
-  const conversationId = useConversationRouteId();
-  // The demo has its own thread: the real ones stay untouched.
-  const isDemo = useDemoStore((state) => state.active);
-  const key = isDemo ? DEMO_KEY : (conversationId ?? NEW_CHAT_KEY);
+  const key = useNestorThreadKey();
   const messages = useNestorChatStore((state) => messagesOf(state.chats, key));
   const action = useNestorChatStore((state) => actionOf(state.chats, key));
+  const erasedAnswerId = useNestorChatStore(
+    (state) => state.erasedAnswers[key],
+  );
   const store = useNestorChatStore.getState;
   const placePrompt = usePlacePrompt();
   const reward = useReward();
@@ -1147,7 +1144,9 @@ export const useNestorChat = (language: string) => {
   const clear = useCallback(() => {
     controllerRef.current?.abort();
     setBusy(null);
-    store().clear(key);
+    const { latestCompletedAssistantMessageId } =
+      useMainConversationStore.getState();
+    store().clear(key, latestCompletedAssistantMessageId);
   }, [key, store]);
 
   return {
@@ -1155,6 +1154,7 @@ export const useNestorChat = (language: string) => {
     messages,
     action,
     busy,
+    erasedAnswerId,
     questions,
     sheetOpen,
     setSheetOpen,
