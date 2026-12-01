@@ -150,7 +150,6 @@ class BaseAttachmentViewSet(
             request.user.pk,
             properties={
                 "id": attachment.pk,
-                "file_name": attachment.file_name,
                 "size": attachment.size,
                 "mimetype": attachment.content_type,
                 # Both subclasses share this action, so without the holder the
@@ -230,7 +229,6 @@ class BaseAttachmentViewSet(
             request.user.pk,
             properties={
                 "id": attachment.pk,
-                "file_name": attachment.file_name,
                 "size": attachment.size,
                 "mimetype": attachment.content_type,
                 "mode": settings.FILE_UPLOAD_MODE,

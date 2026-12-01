@@ -32,14 +32,13 @@ def test_model_health_admin_save_updates_cache(clear_cache):  # pylint: disable=
 @pytest.mark.django_db
 def test_conversation_admin_changelist_ranks_by_stored_size():
     """The changelist sizes each conversation from the columns it does not select."""
-    light = ChatConversationFactory(pydantic_messages=[{"content": "hi"}])
     heavy = ChatConversationFactory(pydantic_messages=HEAVY_HISTORY)
+    light = ChatConversationFactory(pydantic_messages=[{"content": "hi"}])
+    ChatConversationFactory(pydantic_messages=[{"content": "other"}])
 
     queryset = ChatConversationAdmin(ChatConversation, AdminSite()).get_queryset(request=None)
     sizes = {conversation.pk: conversation.stored_size for conversation in queryset}
 
     assert sizes[heavy.pk] > sizes[light.pk] > 0
-    assert list(queryset.order_by("-stored_size").values_list("pk", flat=True)) == [
-        heavy.pk,
-        light.pk,
-    ]
+    ranked_ids = list(queryset.order_by("-stored_size").values_list("pk", flat=True))
+    assert ranked_ids.index(heavy.pk) < ranked_ids.index(light.pk)

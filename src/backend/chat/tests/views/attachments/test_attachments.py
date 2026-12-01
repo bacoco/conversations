@@ -254,7 +254,9 @@ def test_upload_ended_success(mock_analyse_file, mock_posthog, api_client):
         conversation_id=attachment.conversation.pk,
     )
     mock_posthog.capture.assert_called_once()
-    assert mock_posthog.capture.call_args.kwargs["properties"]["holder"] == "conversation"
+    properties = mock_posthog.capture.call_args.kwargs["properties"]
+    assert properties["holder"] == "conversation"
+    assert "file_name" not in properties
 
 
 def test_upload_ended_not_pending(api_client):

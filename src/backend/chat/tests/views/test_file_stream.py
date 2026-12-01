@@ -57,3 +57,4 @@ def test_file_stream_valid_key_streams_file(mock_storage_open, mock_magic, api_c
     response = api_client.get(url)
 
     assert response.status_code == 200
+    assert b"".join(response.streaming_content) == b"PDF content here"

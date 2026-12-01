@@ -47,7 +47,23 @@ class MaintenanceMiddleware(MiddlewareMixin):
     """
 
     def process_request(self, request):
-        """Return a 503 for non-exempt requests when maintenance is active."""
+        """Serve the emergency config and block non-exempt requests in maintenance."""
+        if (
+            settings.MAINTENANCE_MODE
+            and request.method in {"GET", "HEAD"}
+            and request.path_info == f"/api/{settings.API_VERSION}/config/"
+        ):
+            # Session and analytics middleware can resolve the user through the database.
+            from core.api.viewsets import ConfigView  # noqa: PLC0415
+
+            return JsonResponse(
+                {
+                    **ConfigView.public_settings(),
+                    "status_banner": None,
+                    "maintenance": {"enabled": True, "message": ""},
+                }
+            )
+
         if _EXEMPT_PATH_RE.match(request.path) or not is_maintenance_active():
             return None
 

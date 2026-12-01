@@ -4,6 +4,7 @@ from io import BytesIO
 from unittest import mock
 
 from django.core.files.storage import default_storage
+from django.test import override_settings
 
 import pytest
 
@@ -36,8 +37,10 @@ def test_backend_upload_not_owner_forbidden(api_client):
     assert response.status_code == 404
 
 
+@override_settings(POSTHOG_KEY="test_key")
+@mock.patch("core.analytics.posthog")
 @mock.patch("chat.views.attachments.malware_detection.analyse_file")
-def test_backend_upload_success(mock_malware, api_client):
+def test_backend_upload_success(mock_malware, mock_posthog, api_client):
     """Test successful backend file upload."""
     conversation = factories.ChatConversationFactory()
     api_client.force_login(conversation.owner)
@@ -67,6 +70,10 @@ def test_backend_upload_success(mock_malware, api_client):
 
     # Verify malware detection was called
     mock_malware.assert_called_once()
+    mock_posthog.capture.assert_called_once()
+    properties = mock_posthog.capture.call_args.kwargs["properties"]
+    assert properties["holder"] == "conversation"
+    assert "file_name" not in properties
 
 
 def test_backend_upload_missing_file(api_client):

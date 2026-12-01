@@ -2,6 +2,7 @@
 
 import datetime
 
+from django.db import DatabaseError
 from django.test import override_settings
 from django.utils import timezone
 
@@ -9,7 +10,7 @@ import pytest
 from freezegun import freeze_time
 from rest_framework.test import APIClient
 
-from core import models
+from core import factories, models
 from core.middleware import is_maintenance_active
 
 pytestmark = pytest.mark.django_db
@@ -104,7 +105,7 @@ def test_middleware_blocks_api_endpoint():
     """Non-exempt API routes return 503 with the maintenance_mode code."""
     _enable_maintenance()
     client = APIClient()
-    response = client.get("/api/v1.0/chat-conversations/")
+    response = client.get("/api/v1.0/chats/")
     assert response.status_code == 503
     assert response.json() == {
         "code": "maintenance_mode",
@@ -161,8 +162,35 @@ def test_middleware_503_via_env_var_only():
     config.enabled = False
     config.save()
     client = APIClient()
-    response = client.get("/api/v1.0/chat-conversations/")
+    response = client.get("/api/v1.0/chats/")
     assert response.status_code == 503
+
+
+@override_settings(MAINTENANCE_MODE=True, CORS_ALLOW_ALL_ORIGINS=True)
+@pytest.mark.parametrize("signed_in", [False, True])
+def test_config_reports_forced_maintenance_with_database_unavailable(
+    monkeypatch, api_client, signed_in
+):
+    """The normal config URL remains available when the emergency switch is active."""
+
+    if signed_in:
+        api_client.force_login(factories.UserFactory())
+
+    def unreachable(*args, **kwargs):
+        raise DatabaseError("test database unavailable")
+
+    monkeypatch.setattr(models.SiteConfiguration, "get_solo", unreachable)
+    monkeypatch.setattr(models.MaintenanceMode, "get_solo", unreachable)
+    monkeypatch.setattr("django.contrib.auth.backends.ModelBackend.get_user", unreachable)
+
+    response = api_client.get("/api/v1.0/config/", HTTP_ORIGIN="https://frontend.example.test")
+    assert response.status_code == 200
+    assert response.json()["maintenance"] == {"enabled": True, "message": ""}
+    assert response.headers["Access-Control-Allow-Origin"] == "https://frontend.example.test"
+    assert response.json()["LANGUAGES"]
+    response = api_client.get("/api/v1.0/chats/")
+    assert response.status_code == 503
+    assert response.json()["code"] == "maintenance_mode"
 
 
 @freeze_time("2026-05-27 12:00:00")
@@ -173,6 +201,6 @@ def test_middleware_includes_retry_after_when_ends_at_set():
     config.ends_at = timezone.now() + datetime.timedelta(seconds=600)
     config.save()
     client = APIClient()
-    response = client.get("/api/v1.0/chat-conversations/")
+    response = client.get("/api/v1.0/chats/")
     assert response.status_code == 503
     assert response.headers["Retry-After"] == "600"
