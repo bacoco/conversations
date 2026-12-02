@@ -549,13 +549,12 @@ class AIAgentService:  # pylint: disable=too-many-instance-attributes
         translator = V4ToV5Translator()
         with ExitStack() as stack:
             if self._langfuse_available:
+                email = self.user.email
                 stack.enter_context(
                     propagate_attributes(
                         user_id=str(self.user.sub),
                         session_id=str(self.conversation.pk),
-                        metadata={
-                            "user_fqdn": self.user.email.split("@")[-1],
-                        },
+                        metadata={"user_fqdn": email.split("@")[-1]} if email else {},
                     )
                 )
                 self._langfuse_span = stack.enter_context(
