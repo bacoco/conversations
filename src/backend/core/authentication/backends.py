@@ -46,7 +46,8 @@ class OIDCAuthenticationBackend(LaSuiteOIDCAuthenticationBackend):
         # Only store a well-formed SIRET (14 digits); fall back to an empty
         # string for anything else so a malformed claim never blocks login
         # (the field is optional and non-nullable).
-        siret = (user_info.get("siret") or "").strip()
+        siret_claim = user_info.get("siret")
+        siret = siret_claim.strip() if isinstance(siret_claim, str) else ""
         return {
             "full_name": self.compute_full_name(user_info),
             "short_name": user_info.get(settings.OIDC_USERINFO_SHORTNAME_FIELD),
