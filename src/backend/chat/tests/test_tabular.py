@@ -79,6 +79,22 @@ def test_comma_csv_reads_dot_decimals():
     assert dataset.frames["data"]["amount"].sum() == pytest.approx(11.75)
 
 
+@pytest.mark.parametrize(
+    "header, expected_first",
+    [
+        (b'"Ville, pays";population', "ville_pays"),
+        (b"\nville;population", "ville"),
+        (b'"Ville, dite ""basse"",\r\npays";population', "ville_dite_basse_pays"),
+    ],
+)
+def test_csv_delimiter_ignores_blank_rows_and_quoted_separators(header, expected_first):
+    """The separator is outside quoted fields in the first non-empty record."""
+    dataset = build_dataset([_csv(header + b"\nParis;123\nLille;456\n")])
+
+    assert dataset.frames["ventes"].columns.tolist() == [expected_first, "population"]
+    assert dataset.frames["ventes"]["population"].tolist() == [123, 456]
+
+
 def test_mixed_column_stays_text():
     """A column with one non-numeric value is kept as text, values unchanged."""
     dataset = build_dataset([_csv(b"ref;qty\nA;1\nB;n/a\n", "stock.csv")])
@@ -146,6 +162,35 @@ def test_integer_column_with_empty_cell_stays_integer():
     assert _run(dataset, table="t", aggregations=[{"func": "sum", "column": "n"}]) == (
         "| n_sum |\n|---|\n| 4 |"
     )
+
+
+@pytest.mark.parametrize("grouped", [False, True])
+@pytest.mark.parametrize("value", [b"999999999999999", b"-999999999999999"])
+def test_integer_sum_reports_overflow(grouped, value):
+    """Grouped and ungrouped sums report totals outside the integer range."""
+    dataset = build_dataset([_csv(b"label,n\n" + (b"a," + value + b"\n") * 10_000, "t.csv")])
+    query = {
+        "table": "t",
+        "aggregations": [{"func": "sum", "column": "n"}],
+    }
+    if grouped:
+        query["group_by"] = [{"column": "label"}]
+
+    with pytest.raises(TabularError, match="integer sum exceeds the supported 64-bit range"):
+        _run(dataset, **query)
+
+
+def test_integer_sum_accepts_small_groups_of_large_values():
+    """A conservative bound can be exceeded even when each exact result fits."""
+    contents = b"label,n\n" + b"a,999999999999999\n" * 5000 + b"b,-999999999999999\n" * 5000
+    dataset = build_dataset([_csv(contents, "t.csv")])
+
+    assert _run(
+        dataset,
+        table="t",
+        group_by=[{"column": "label"}],
+        aggregations=[{"func": "sum", "column": "n"}],
+    ) == ("| label | n_sum |\n|---|---|\n| a | 4999999999999995000 |\n| b | -4999999999999995000 |")
 
 
 def test_xlsx_sheets_become_tables():

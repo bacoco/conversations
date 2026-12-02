@@ -73,12 +73,12 @@ frontend:
 
 ### Models
 
-The front-end uses these models by default; they can be changed at build time:
+Set `AI_MODEL=openweight-medium` in the backend environment for Bercy. The
+backend uses it for the default chat and summaries. The coach reads the same
+value from `/api/v1.0/config/` when the app loads.
 
 | Variable (build time) | Default | Used for |
 | --- | --- | --- |
-| `VITE_PROMPT_COACH_MODEL` | `openweight-medium` | analysis, rewrites, explanations |
-| `VITE_PROMPT_COACH_CHAT_MODEL` | `mistral-medium-3-5` | Nestor, guided completion, merge, follow-up |
 | `VITE_PROMPT_COACH_EMBEDDING_MODEL` | `bge-m3` | suggestions and library search |
 | `VITE_PROMPT_COACH_URL` | `/albert/v1/chat/completions` | relay address; set it to an empty value to hide the whole panel |
 

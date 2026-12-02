@@ -119,6 +119,6 @@ describe('<PromptGenerator />', () => {
     ).toContain('<prompt n=\\"2\\">');
     expect(
       (fetchMock.mock.calls[0] as [string, RequestInit])[1].body as string,
-    ).toContain('mistral-medium');
+    ).toContain('openweight-medium');
   });
 });

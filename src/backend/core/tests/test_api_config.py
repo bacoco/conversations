@@ -37,9 +37,10 @@ pytestmark = pytest.mark.django_db
     ],
 )
 @pytest.mark.parametrize("is_authenticated", [False, True])
-def test_api_config(is_authenticated):
+def test_api_config(is_authenticated, settings):
     """Anonymous users should be allowed to get the configuration."""
     client = APIClient()
+    settings.AI_MODEL = "openweight-medium"
 
     if is_authenticated:
         user = factories.UserFactory()
@@ -48,6 +49,7 @@ def test_api_config(is_authenticated):
     response = client.get("/api/v1.0/config/")
     assert response.status_code == HTTP_200_OK
     assert response.json() == {
+        "AI_MODEL": "openweight-medium",
         "STATUS_PAGE_URL": "https://status.example.com",
         "DOCS_BASE_URL": None,
         "ENVIRONMENT": "test",

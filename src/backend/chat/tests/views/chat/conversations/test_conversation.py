@@ -49,9 +49,9 @@ ENGLISH_INSTRUCTIONS = (
 )
 
 
-def _assert_hello_messages(chat_conversation, frozen_now):
+def _assert_hello_messages(chat_conversation, frozen_now, request_id):
     assert len(chat_conversation.messages) == 2
-    assert chat_conversation.messages[0].id == chat_conversation.ui_messages[0]["id"]
+    assert chat_conversation.messages[0].id == request_id
     assert chat_conversation.messages[0] == UIMessage(
         id=chat_conversation.messages[0].id,
         createdAt=frozen_now,
@@ -233,7 +233,7 @@ def test_post_conversation_data_protocol(api_client, mock_openai_stream, hello_c
     _assert_english_system_prompts(json.loads(mock_openai_stream.calls.last.request.content))
 
     chat_conversation.refresh_from_db()
-    _assert_hello_messages(chat_conversation, timezone.now())
+    _assert_hello_messages(chat_conversation, timezone.now(), data["messages"][-1]["id"])
 
     _run_id = chat_conversation.pydantic_messages[0]["run_id"]
     assert chat_conversation.pydantic_messages == [
@@ -279,7 +279,7 @@ def test_post_conversation_data_protocol_drops_keepalive_after_the_terminator(
     assert mock_openai_stream.called
 
     chat_conversation.refresh_from_db()
-    _assert_hello_messages(chat_conversation, timezone.now())
+    _assert_hello_messages(chat_conversation, timezone.now(), data["messages"][-1]["id"])
 
     _run_id = chat_conversation.pydantic_messages[0]["run_id"]
     assert chat_conversation.pydantic_messages == [
@@ -366,7 +366,7 @@ def test_post_conversation_with_image(api_client, mock_openai_stream_image):
 
     assert len(chat_conversation.messages) == 2
 
-    assert chat_conversation.messages[0].id == chat_conversation.ui_messages[0]["id"]
+    assert chat_conversation.messages[0].id == data["messages"][-1]["id"]
     assert chat_conversation.messages[0] == UIMessage(
         id=chat_conversation.messages[0].id,  # don't test the message ID here
         createdAt=timezone.now(),  # Mocked timestamp
@@ -474,7 +474,7 @@ def test_post_conversation_tool_call(api_client, mock_openai_stream_tool, settin
 
     assert len(chat_conversation.messages) == 2
 
-    assert chat_conversation.messages[0].id == chat_conversation.ui_messages[0]["id"]
+    assert chat_conversation.messages[0].id == data["messages"][-1]["id"]
     assert chat_conversation.messages[0] == UIMessage(
         id=chat_conversation.messages[0].id,  # don't test the message ID here
         createdAt=timezone.now(),  # Mocked timestamp
@@ -620,7 +620,7 @@ def test_post_conversation_tool_call_fails(api_client, mock_openai_stream_tool):
 
     assert len(chat_conversation.messages) == 2
 
-    assert chat_conversation.messages[0].id == chat_conversation.ui_messages[0]["id"]
+    assert chat_conversation.messages[0].id == data["messages"][-1]["id"]
     assert chat_conversation.messages[0] == UIMessage(
         id=chat_conversation.messages[0].id,  # don't test the message ID here
         createdAt=timezone.now(),  # Mocked timestamp
@@ -874,7 +874,7 @@ def test_post_conversation_data_protocol_no_stream(
 
     assert len(chat_conversation.messages) == 2
 
-    assert chat_conversation.messages[0].id == chat_conversation.ui_messages[0]["id"]
+    assert chat_conversation.messages[0].id == data["messages"][-1]["id"]
     assert chat_conversation.messages[0] == UIMessage(
         id=chat_conversation.messages[0].id,
         createdAt=timezone.now(),  # Mocked timestamp
@@ -978,7 +978,7 @@ async def test_post_conversation_async(api_client, mock_openai_stream, monkeypat
 
     assert len(chat_conversation.messages) == 2
 
-    assert chat_conversation.messages[0].id == chat_conversation.ui_messages[0]["id"]
+    assert chat_conversation.messages[0].id == data["messages"][-1]["id"]
     assert chat_conversation.messages[0] == UIMessage(
         id=chat_conversation.messages[0].id,  # don't test the message ID here
         createdAt=timezone.now(),  # Mocked timestamp
@@ -1068,7 +1068,7 @@ async def test_post_conversation_async_triggers_keepalive(
 
     assert len(chat_conversation.messages) == 2
 
-    assert chat_conversation.messages[0].id == chat_conversation.ui_messages[0]["id"]
+    assert chat_conversation.messages[0].id == data["messages"][-1]["id"]
     assert chat_conversation.messages[0] == UIMessage(
         id=chat_conversation.messages[0].id,  # don't test the message ID here
         createdAt=chat_conversation.messages[0].createdAt,  # Mocked timestamp

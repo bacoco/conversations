@@ -170,7 +170,9 @@ def test_delete_conversation_cleans_up_s3_blobs(api_client, django_capture_on_co
     assert deleted_keys == sorted([original.key, companion.key])
 
 
-def test_delete_conversation_dedupes_legacy_shared_s3_key(api_client):
+def test_delete_conversation_dedupes_legacy_shared_s3_key(
+    api_client, django_capture_on_commit_callbacks
+):
     """Historical companions share their key with the original.
 
     The bulk delete must dedupe to a single S3 call per unique key.

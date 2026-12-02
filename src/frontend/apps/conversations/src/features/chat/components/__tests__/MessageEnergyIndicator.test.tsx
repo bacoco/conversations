@@ -80,7 +80,7 @@ describe('MessageEnergyIndicator', () => {
     ['mobile', true],
   ])('opens the modal with footer actions on %s click', async (_, isMobile) => {
     setResponsive(isMobile);
-    const user = userEvent.setup();
+    const user = userEvent.setup({ skipHover: true });
     renderIndicator();
 
     await user.click(screen.getByLabelText('Carbon impact'));
@@ -102,7 +102,7 @@ describe('MessageEnergyIndicator', () => {
   });
 
   it('captures the carbon footprint opening, not the mere render', async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ skipHover: true });
     renderIndicator();
 
     expect(trackEventMock).not.toHaveBeenCalled();
@@ -116,7 +116,7 @@ describe('MessageEnergyIndicator', () => {
   });
 
   it('renders the impactco2 widget container in the modal', async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ skipHover: true });
     renderIndicator();
 
     await user.click(screen.getByLabelText('Carbon impact'));

@@ -5,6 +5,8 @@
  * so that no API key ever reaches the browser.
  */
 
+import { getCachedConfig } from '@/core/config/api/useConfig';
+
 import { coachRules } from '../stores/useCoachPrefsStore';
 import { profileRules } from '../stores/useProfileStore';
 
@@ -18,7 +20,7 @@ const env = import.meta.env as Record<string, string | undefined>;
 export const COACH_COMPLETIONS_URL =
   env.VITE_PROMPT_COACH_URL ?? '/albert/v1/chat/completions';
 export const PROMPT_TOOLKIT_ENABLED = COACH_COMPLETIONS_URL !== '';
-export const COACH_MODEL = env.VITE_PROMPT_COACH_MODEL || 'openweight-medium';
+export const COACH_MODEL = 'openweight-medium';
 
 export const COMPETENCIES = [
   'task',
@@ -190,7 +192,7 @@ export const completeMessages = async (
     signal: withTimeout(signal, timeoutMs),
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      model,
+      model: getCachedConfig()?.AI_MODEL || model,
       temperature,
       max_tokens: 1200,
       response_format: { type: 'json_object' },
@@ -509,12 +511,7 @@ export type FillStep =
 
 export const FILL_MAX_QUESTIONS = 6;
 
-/**
- * Nestor talks with the user: a stronger model than the grading one, worth it
- * for a real conversation (same speed on Albert).
- */
-export const FILL_MODEL =
-  env.VITE_PROMPT_COACH_CHAT_MODEL || 'mistral-medium-3-5';
+export const FILL_MODEL = COACH_MODEL;
 
 /** Nestor's personality, shared by his conversations. */
 const NESTOR_VOICE = `Your voice: warm, encouraging and lively, with a light touch of humour, never childish nor flattering. Short sentences. React to what the user actually said (e.g. "Deux jours par semaine, c'est clair !") rather than a bare "Thank you".`;
@@ -829,7 +826,7 @@ export const answerPrompt = async (
     signal: withTimeout(signal),
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      model: COACH_MODEL,
+      model: getCachedConfig()?.AI_MODEL || COACH_MODEL,
       temperature: 0.3,
       max_tokens: maxTokens,
       messages: [{ role: 'user', content: prompt }],

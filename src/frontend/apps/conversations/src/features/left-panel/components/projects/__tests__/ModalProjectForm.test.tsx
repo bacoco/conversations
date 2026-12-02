@@ -1,6 +1,12 @@
 import { CunninghamProvider } from '@gouvfr-lasuite/cunningham-react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import fetchMock from 'fetch-mock';
 import type { Mock } from 'vitest';
@@ -153,9 +159,8 @@ describe('ModalProjectForm', () => {
     });
   });
 
-  it('keeps the original during a failed replacement', async () => {
+  it('keeps the original and sends only one replacement for two clicks', async () => {
     vi.mocked(useFeatureEnabled).mockReturnValue(true);
-    const user = userEvent.setup();
     const attachments = `${API_BASE}projects/proj-123/attachments/`;
     fetchMock.get(attachments, {
       status: 200,
@@ -169,9 +174,8 @@ describe('ModalProjectForm', () => {
       ],
     });
     fetchMock.delete(`${attachments}original/`, 204);
-    vi.mocked(replaceProjectFile).mockRejectedValueOnce(
-      new Error('Synthetic transfer failure'),
-    );
+    const replacement = Promise.withResolvers<void>();
+    vi.mocked(replaceProjectFile).mockReturnValueOnce(replacement.promise);
     renderWithProviders(
       <ModalProjectForm onClose={mockOnClose} project={existingProject} />,
     );
@@ -184,8 +188,17 @@ describe('ModalProjectForm', () => {
       .getByRole('dialog', { name: 'Project settings' })
       .querySelector<HTMLInputElement>('input[type=file]')!;
     fireEvent.change(picker, { target: { files: [selected] } });
-    await user.click(await screen.findByRole('button', { name: 'Import' }));
+    const importButton = await screen.findByRole('button', { name: 'Import' });
+    // Both events run before React can commit the disabled button.
+    // eslint-disable-next-line testing-library/no-unnecessary-act
+    act(() => {
+      fireEvent.click(importButton);
+      fireEvent.click(importButton);
+    });
+    expect(replaceProjectFile).toHaveBeenCalledTimes(1);
+    expect(importButton).toBeDisabled();
     expect(fetchMock.called(`${attachments}original/`)).toBe(false);
+    replacement.reject(new Error('Synthetic transfer failure'));
 
     await waitFor(() =>
       expect(mockShowToast).toHaveBeenCalledWith(

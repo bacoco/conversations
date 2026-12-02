@@ -162,7 +162,7 @@ def test_post_conversation_with_local_image_url(
     chat_conversation.refresh_from_db()
     assert len(chat_conversation.messages) == 2
 
-    assert chat_conversation.messages[0].id == chat_conversation.ui_messages[-1]["id"]
+    assert chat_conversation.messages[0].id == message.id
     assert chat_conversation.messages[0] == UIMessage(
         id=chat_conversation.messages[0].id,  # don't test the value directly
         createdAt=timezone.now(),
@@ -434,7 +434,7 @@ def test_post_conversation_with_remote_image_url(
     chat_conversation.refresh_from_db()
     assert len(chat_conversation.messages) == 2
 
-    assert chat_conversation.messages[0].id == chat_conversation.ui_messages[-1]["id"]
+    assert chat_conversation.messages[0].id == message.id
     assert chat_conversation.messages[0] == UIMessage(
         id=chat_conversation.messages[0].id,  # don't test the value directly
         createdAt=timezone.now(),
@@ -684,7 +684,7 @@ def test_post_conversation_with_local_image_url_in_history(
         ],
     )
 
-    assert chat_conversation.messages[2].id == chat_conversation.ui_messages[-1]["id"]
+    assert chat_conversation.messages[2].id == message.id
     assert chat_conversation.messages[2] == UIMessage(
         id=chat_conversation.messages[2].id,  # don't test the value directly
         createdAt=timezone.now(),

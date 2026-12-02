@@ -389,6 +389,24 @@ describe('InputChat', () => {
     expect(handleSubmit).toHaveBeenCalled();
   });
 
+  it('keeps composition Enter in the textarea before ordinary Enter submits', () => {
+    const handleSubmit = vi.fn();
+    render(
+      <InputChat
+        {...defaultProps}
+        input="Question"
+        handleSubmit={handleSubmit}
+      />,
+      { wrapper: AppWrapper },
+    );
+    const textarea = screen.getByRole('textbox');
+    fireEvent.keyDown(textarea, { key: 'Enter', isComposing: true });
+    fireEvent.keyDown(textarea, { key: 'Enter', keyCode: 229 });
+    expect(handleSubmit).not.toHaveBeenCalled();
+    fireEvent.keyDown(textarea, { key: 'Enter' });
+    expect(handleSubmit).toHaveBeenCalledOnce();
+  });
+
   it('should disable textarea when assistantHealth.blocked is true', () => {
     mockUseAssistantHealth.mockReturnValue({
       data: { banners: [], blocked: true },

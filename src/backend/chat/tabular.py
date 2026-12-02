@@ -302,16 +302,45 @@ def _decode(content: bytes) -> str:
     return content.decode("latin-1")
 
 
+def _csv_delimiter(text: str) -> str:
+    """Count unquoted separators in the first non-empty CSV record."""
+    counts = dict.fromkeys(CSV_DELIMITERS, 0)
+    quoted = has_value = False
+    field_start = True
+    characters = iter(enumerate(text))
+    for index, character in characters:
+        if quoted:
+            if character == '"' and text[index + 1 : index + 2] == '"':
+                next(characters)
+                has_value = True
+            elif character == '"':
+                quoted = False
+            else:
+                has_value |= not character.isspace()
+        elif character == '"' and field_start:
+            quoted = True
+            field_start = False
+        elif character in counts:
+            counts[character] += 1
+            field_start = True
+        elif character in "\r\n":
+            if has_value:
+                break
+            counts = dict.fromkeys(CSV_DELIMITERS, 0)
+            field_start = True
+        else:
+            has_value |= not character.isspace()
+            field_start = False
+    return max(counts, key=counts.__getitem__)
+
+
 def _read_csv(content: bytes) -> tuple[list[list], tuple[str, ...]]:
-    """Read CSV rows, guessing the delimiter from the header line."""
+    """Read CSV rows, guessing the delimiter from the header record."""
     text = _decode(content)
-    header_line = text.split("\n", 1)[0]
-    delimiter = max(CSV_DELIMITERS, key=header_line.count)
-    if header_line.count(delimiter) == 0:
-        delimiter = ","
+    delimiter = _csv_delimiter(text)
     rows = [
         [_normalize_cell(cell) for cell in row]
-        for row in csv.reader(io.StringIO(text), delimiter=delimiter)
+        for row in csv.reader(io.StringIO(text, newline=""), delimiter=delimiter)
     ]
     # A `;` separator is the French convention, where the decimal separator is a comma.
     decimal_order = (",", ".") if delimiter == ";" else (".", ",")
@@ -549,6 +578,28 @@ def _group_keys(frame: pd.DataFrame, group_by: list[GroupKey]) -> tuple[pd.DataF
     return frame, keys
 
 
+def _integer_sum_fits(values: pd.Series) -> bool:
+    """Use a conservative bound before pandas sums with fixed-width integers."""
+    minimum = values.min()
+    if pd.isna(minimum):
+        return True
+    count = len(values)
+    return _INT64_RANGE[0] <= int(minimum) * count and int(values.max()) * count <= _INT64_RANGE[1]
+
+
+def _sum_integers(frame: pd.DataFrame, keys: list[str], values: pd.Series):
+    """Calculate with Python integers when the fixed-width sum might overflow."""
+    numbers = values.astype(object)
+    totals = (
+        numbers.groupby([frame[key] for key in keys], dropna=False).sum()
+        if keys
+        else pd.Series([numbers.sum()], dtype=object)
+    )
+    if not totals.between(*_INT64_RANGE).all():
+        raise TabularError("The integer sum exceeds the supported 64-bit range.")
+    return totals.astype(values.dtype) if keys else int(totals.iloc[0])
+
+
 def _aggregated(frame: pd.DataFrame, keys: list[str], aggregation: Aggregation):
     """Compute one aggregation: a Series per group when `keys` is set, else a scalar."""
     if aggregation.column is None:
@@ -562,9 +613,14 @@ def _aggregated(frame: pd.DataFrame, keys: list[str], aggregation: Aggregation):
         raise TabularError(
             f'"{aggregation.column}" is not numeric: {aggregation.func} is not possible.'
         )
-    source = (
-        frame.groupby(keys, dropna=False)[aggregation.column] if keys else frame[aggregation.column]
-    )
+    column = frame[aggregation.column]
+    source = frame.groupby(keys, dropna=False)[aggregation.column] if keys else column
+    if (
+        aggregation.func == "sum"
+        and pd.api.types.is_integer_dtype(column)
+        and not _integer_sum_fits(column)
+    ):
+        return _sum_integers(frame, keys, column)
     return getattr(source, aggregation.func)()
 
 

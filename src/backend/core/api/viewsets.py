@@ -166,6 +166,7 @@ class ConfigView(drf.views.APIView):
         """Return shared public settings without reading the database."""
         array_settings = [
             "STATUS_PAGE_URL",
+            "AI_MODEL",
             "ENVIRONMENT",
             "FRONTEND_CSS_URL",
             "FRONTEND_CONTACT_EMAIL",

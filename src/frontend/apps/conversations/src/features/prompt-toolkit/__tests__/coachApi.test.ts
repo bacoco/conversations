@@ -1,12 +1,48 @@
+import { getConfig } from '@/core/config/api/useConfig';
+
 import {
+  answerPrompt,
   asPlainText,
   extractJson,
   formatConversationContext,
   keepPastedTexts,
   numberPrompts,
+  nextFillStep,
   parseAnalysis,
   parseImprovement,
 } from '../coach/coachApi';
+
+it('uses the server model for guided questions and plain-text answers', async () => {
+  const fetchMock = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json({ AI_MODEL: 'openweight-small' }))
+    .mockResolvedValueOnce(
+      Response.json({
+        choices: [{ message: { content: '{"message":"Pour quel public ?"}' } }],
+      }),
+    )
+    .mockResolvedValueOnce(
+      Response.json({ choices: [{ message: { content: 'Réponse de test' } }] }),
+    );
+  vi.stubGlobal('fetch', fetchMock);
+  try {
+    await getConfig();
+    expect(
+      await nextFillStep('Expliquez ce texte à [public].', [], 'French'),
+    ).toMatchObject({ kind: 'question', question: 'Pour quel public ?' });
+    expect(await answerPrompt('Résumez ce texte.')).toBe('Réponse de test');
+    expect(
+      fetchMock.mock.calls
+        .slice(1)
+        .map(([, request]) => JSON.parse(request.body).model),
+    ).toEqual(['openweight-small', 'openweight-small']);
+  } finally {
+    fetchMock.mockReset().mockResolvedValueOnce(Response.json({}));
+    await getConfig();
+    vi.unstubAllGlobals();
+    localStorage.removeItem('conversations_config');
+  }
+});
 
 describe('coachApi parsing', () => {
   it('extracts JSON wrapped in a fence or a sentence', () => {

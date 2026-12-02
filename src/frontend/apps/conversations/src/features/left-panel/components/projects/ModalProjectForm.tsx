@@ -210,6 +210,7 @@ export const ModalProjectForm = ({
   );
   const [uploadingFiles, setUploadingFiles] = useState<Set<string>>(new Set());
   const isUploading = uploadingFiles.size > 0;
+  const replacingConflictRef = useRef(false);
 
   const uploadFileImmediately = useCallback(
     async (file: File, replaceId?: string) => {
@@ -397,16 +398,21 @@ export const ModalProjectForm = ({
   );
 
   const handleConflictConfirm = useCallback(async () => {
-    if (!conflict) return;
+    if (!conflict || replacingConflictRef.current) return;
 
     if (conflictChoice === 'replace') {
       if (conflict.existingAttachmentId) {
-        await uploadFileImmediately(
-          conflict.file,
-          conflict.existingAttachmentId,
-        );
-        setConflict(null);
-        processNextFile();
+        replacingConflictRef.current = true;
+        try {
+          await uploadFileImmediately(
+            conflict.file,
+            conflict.existingAttachmentId,
+          );
+          setConflict(null);
+          processNextFile();
+        } finally {
+          replacingConflictRef.current = false;
+        }
         return;
       } else {
         // Existing local file: index was either captured at conflict time
@@ -852,11 +858,13 @@ export const ModalProjectForm = ({
                             >
                               {att.file_name}
                               {att.replaces &&
-                                (['pending', 'analyzing'].includes(
-                                  att.upload_state,
-                                )
-                                  ? ` — ${t('Scanning replacement')}`
-                                  : ` — ${t('Failed to replace file')}`)}
+                                ` — ${
+                                  att.upload_state === 'pending'
+                                    ? t('Uploading files...')
+                                    : att.upload_state === 'analyzing'
+                                      ? t('Scanning replacement')
+                                      : t('Failed to replace file')
+                                }`}
                             </Text>
                             <Button
                               color="neutral"
@@ -989,6 +997,10 @@ export const ModalProjectForm = ({
                 color="brand"
                 variant="primary"
                 onClick={() => void handleConflictConfirm()}
+                disabled={
+                  !!conflict.existingAttachmentId &&
+                  uploadingFiles.has(conflict.file.name)
+                }
               >
                 {t('Import')}
               </Button>

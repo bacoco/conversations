@@ -373,7 +373,9 @@ export const InputChat = ({
         e.key === 'Enter' &&
         !e.ctrlKey &&
         !e.shiftKey &&
-        !e.nativeEvent.isComposing
+        !e.nativeEvent.isComposing &&
+        // WebKit can end composition before the confirming keydown.
+        e.nativeEvent.keyCode !== 229
       ) {
         e.preventDefault();
         if (!canSubmit) return;

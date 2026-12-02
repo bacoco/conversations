@@ -35,6 +35,7 @@ export interface MaintenanceConfig {
 }
 
 export interface ConfigResponse {
+  AI_MODEL?: string | null;
   STATUS_PAGE_URL?: string | null;
   ENVIRONMENT: string;
   FEATURE_FLAGS: FeatureFlags;
@@ -74,7 +75,7 @@ const FIVE_MINUTES = 1000 * 60 * 5;
 let cachedConfig: ConfigResponse | undefined;
 let hasReadCachedConfig = false;
 
-function getCachedConfig() {
+export function getCachedConfig() {
   if (hasReadCachedConfig) {
     return cachedConfig;
   }

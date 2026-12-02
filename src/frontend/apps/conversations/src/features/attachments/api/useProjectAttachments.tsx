@@ -33,12 +33,12 @@ export const useProjectAttachments = (projectId?: string) => {
     queryKey: [KEY_PROJECT_ATTACHMENTS, projectId],
     queryFn: () => getProjectAttachments(projectId as string),
     enabled: !!projectId,
-    // Poll while any file is still indexing so the banner clears on its own.
+    // Poll work the server can finish without the uploading client.
     refetchInterval: (query) =>
       query.state.data?.some(
         (a) =>
           a.index_state === 'indexing' ||
-          (a.replaces && ['pending', 'analyzing'].includes(a.upload_state)),
+          (a.replaces && a.upload_state === 'analyzing'),
       )
         ? 3000
         : false,

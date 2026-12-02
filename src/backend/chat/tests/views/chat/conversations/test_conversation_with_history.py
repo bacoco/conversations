@@ -346,7 +346,7 @@ def test_post_conversation_data_protocol_with_history(
     assert len(history_conversation.messages) == 6
 
     # Verify the most recent message is the new one
-    assert history_conversation.messages[4].id == history_conversation.ui_messages[-1]["id"]
+    assert history_conversation.messages[4].id == data["messages"][-1]["id"]
     assert history_conversation.messages[4] == UIMessage(
         id=history_conversation.messages[4].id,
         createdAt=timezone.now(),  # Mocked timestamp
@@ -445,7 +445,7 @@ def test_post_conversation_with_image_with_history(
     assert len(history_conversation.messages) == 6
 
     # Verify the most recent message has the image attachment
-    assert history_conversation.messages[4].id == history_conversation.ui_messages[-1]["id"]
+    assert history_conversation.messages[4].id == data["messages"][-1]["id"]
     assert history_conversation.messages[4] == UIMessage(
         id=history_conversation.messages[4].id,
         createdAt=timezone.now(),  # Mocked timestamp
@@ -1093,10 +1093,7 @@ def test_post_conversation_with_existing_image_history(
     assert len(history_conversation_with_image.messages) == 6
 
     # Verify the most recent messages are the new ones
-    assert (
-        history_conversation_with_image.messages[4].id
-        == history_conversation_with_image.ui_messages[-1]["id"]
-    )
+    assert history_conversation_with_image.messages[4].id == data["messages"][-1]["id"]
     assert history_conversation_with_image.messages[4] == UIMessage(
         id=history_conversation_with_image.messages[4].id,
         createdAt=timezone.now(),  # Mocked timestamp
@@ -1185,10 +1182,7 @@ def test_post_conversation_with_existing_tool_history(
     assert len(history_conversation_with_tool.messages) == 6
 
     # Verify the most recent message is the new one with tool invocation
-    assert (
-        history_conversation_with_tool.messages[4].id
-        == history_conversation_with_tool.ui_messages[-1]["id"]
-    )
+    assert history_conversation_with_tool.messages[4].id == data["messages"][-1]["id"]
     assert history_conversation_with_tool.messages[4] == UIMessage(
         id=history_conversation_with_tool.messages[4].id,
         createdAt=timezone.now(),  # Mocked timestamp
@@ -1432,10 +1426,7 @@ def test_post_conversation_add_image_to_conversation_with_tool_history(
     assert len(history_conversation_with_tool.messages) == 6
 
     # Verify the most recent message has the image attachment
-    assert (
-        history_conversation_with_tool.messages[4].id
-        == history_conversation_with_tool.ui_messages[-1]["id"]
-    )
+    assert history_conversation_with_tool.messages[4].id == data["messages"][-1]["id"]
     assert history_conversation_with_tool.messages[4] == UIMessage(
         id=history_conversation_with_tool.messages[4].id,
         createdAt=timezone.now(),  # Mocked timestamp

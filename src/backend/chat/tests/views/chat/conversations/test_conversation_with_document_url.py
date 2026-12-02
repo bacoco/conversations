@@ -249,7 +249,7 @@ def test_post_conversation_with_local_pdf_document_url(
     chat_conversation.refresh_from_db()
     assert len(chat_conversation.messages) == 2
 
-    assert chat_conversation.messages[0].id == chat_conversation.ui_messages[-1]["id"]
+    assert chat_conversation.messages[0].id == message.id
     assert chat_conversation.messages[0] == UIMessage(
         id=chat_conversation.messages[0].id,
         createdAt=timezone.now(),
@@ -707,7 +707,7 @@ def test_post_conversation_with_local_document_url_in_history(  # pylint: disabl
         ],
     )
 
-    assert chat_conversation.messages[2].id == chat_conversation.ui_messages[-1]["id"]
+    assert chat_conversation.messages[2].id == message.id
     assert chat_conversation.messages[2] == UIMessage(
         id=chat_conversation.messages[2].id,
         createdAt=timezone.now(),
@@ -954,7 +954,7 @@ def test_post_conversation_with_local_not_pdf_document_url(
     chat_conversation.refresh_from_db()
     assert len(chat_conversation.messages) == 2
 
-    assert chat_conversation.messages[0].id == chat_conversation.ui_messages[-1]["id"]
+    assert chat_conversation.messages[0].id == message.id
     assert chat_conversation.messages[0] == UIMessage(
         id=chat_conversation.messages[0].id,
         createdAt=timezone.now(),

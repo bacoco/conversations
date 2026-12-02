@@ -193,15 +193,19 @@ describe('<PanelHome />', () => {
   });
 
   it('greets without motion when reduced motion is preferred', () => {
-    const spy = vi
-      .spyOn(window, 'matchMedia')
-      .mockImplementation(
+    vi.stubGlobal(
+      'matchMedia',
+      vi.fn(
         (query: string) =>
           ({ matches: query.includes('reduce') }) as MediaQueryList,
-      );
-    usePromptToolkitStore.setState({ hasSeenWelcome: false });
-    render(<PanelHome />);
-    spy.mockRestore();
+      ),
+    );
+    try {
+      usePromptToolkitStore.setState({ hasSeenWelcome: false });
+      render(<PanelHome />);
+    } finally {
+      vi.unstubAllGlobals();
+    }
 
     expect(screen.queryByLabelText(VIDEO)).not.toBeInTheDocument();
     fireEvent.click(
