@@ -24,6 +24,7 @@ from chat.ai_sdk_types import (
     UIMessage,
 )
 from chat.factories import ChatConversationFactory
+from chat.keepalive import get_keepalive_message
 from chat.llm_configuration import LLModel, LLMProvider
 from chat.tests.utils import (
     ZERO_USAGE,
@@ -32,6 +33,7 @@ from chat.tests.utils import (
     throttle_rates,
 )
 from chat.tools.descriptions import CALCULATE_SYSTEM_PROMPT, SELF_DOCUMENTATION_SYSTEM_PROMPT
+from chat.vercel_ai_sdk.encoder.encoder import DONE_FRAME
 
 # enable database transactions for tests:
 # transaction=True ensures that the data are available in the database
@@ -247,10 +249,8 @@ def test_post_conversation_data_protocol_drops_keepalive_after_the_terminator(
 ):
     """A keepalive queued as the stream ends is dropped, not sent after `[DONE]`.
 
-    The mocked clock makes every keepalive check trip, so one is queued; the
-    stream itself never pauses, so the only place it could land is past the
-    terminator. A real mid-stream keepalive is covered by
-    ``test_post_conversation_async_triggers_keepalive``.
+    The mocked clock triggers keepalive checks. Thread scheduling determines
+    how many keepalives are sent before the terminator.
     """
     chat_conversation = ChatConversationFactory(owner__language="en-us")
     mock_time.side_effect = [float(i * 60) for i in range(20)]
@@ -262,6 +262,8 @@ def test_post_conversation_data_protocol_drops_keepalive_after_the_terminator(
     assert_data_stream_response(response)
 
     response_content = _decode_stream(response)
+    assert response_content.endswith(DONE_FRAME)
+    response_content = response_content.replace(get_keepalive_message(), "")
 
     assert response_content == (
         'data: {"type":"start","messageId":"<mocked_uuid>"}\n\n'

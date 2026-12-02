@@ -260,3 +260,16 @@ or podMonitor values)
     {{- toYaml . | nindent 4 }}
   {{- end }}
 {{- end }}
+
+{{/*
+Keep legacy configuration names unless the chart has an explicit instance name.
+*/}}
+{{- define "conversations.configurationConfigMapName" -}}
+{{- $context := index . 0 -}}
+{{- $kind := index . 1 -}}
+{{- $prefix := "conversations" -}}
+{{- if $context.Values.fullnameOverride -}}
+{{- $prefix = include "conversations.fullname" $context -}}
+{{- end -}}
+{{- printf "%s-%s" $prefix $kind -}}
+{{- end }}

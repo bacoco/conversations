@@ -35,6 +35,28 @@ def test_delete_conversation(api_client):
     assert not ChatConversation.objects.filter(id=chat_conversation.pk).exists()
 
 
+def test_failed_delete_preserves_attachments_and_collection(api_client):
+    conversation = ChatConversationFactory(collection_id="11")
+    attachment = ChatConversationAttachmentFactory(
+        conversation=conversation, uploaded_by=conversation.owner
+    )
+    api_client.force_login(conversation.owner)
+    api_client.raise_request_exception = False
+
+    with (
+        mock.patch.object(ChatConversation, "delete", side_effect=RuntimeError("delete failed")),
+        mock.patch("chat.views.conversations.import_string") as rag_backend,
+        mock.patch("chat.views.helpers.default_storage.delete") as storage_delete,
+    ):
+        response = api_client.delete(f"/api/v1.0/chats/{conversation.pk}/")
+
+    assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+    assert ChatConversation.objects.filter(pk=conversation.pk, collection_id="11").exists()
+    assert conversation.attachments.filter(pk=attachment.pk).exists()
+    rag_backend.assert_not_called()
+    storage_delete.assert_not_called()
+
+
 def test_delete_other_user_conversation_fails(api_client):
     """Test that deleting another user's conversation returns a 404 error."""
     chat_conversation = ChatConversationFactory()
@@ -60,7 +82,9 @@ def test_delete_conversation_anonymous(api_client):
 
 
 @respx.mock
-def test_delete_conversation_drops_rag_collection(api_client, albert_settings):
+def test_delete_conversation_drops_rag_collection(
+    api_client, albert_settings, django_capture_on_commit_callbacks
+):
     """Deleting a conversation removes its RAG collection on the backend."""
     conversation = ChatConversationFactory(collection_id="11")
     delete_mock = respx.delete(f"{albert_settings.ALBERT_API_URL}/v1/collections/11").mock(
@@ -68,7 +92,8 @@ def test_delete_conversation_drops_rag_collection(api_client, albert_settings):
     )
 
     api_client.force_login(conversation.owner)
-    response = api_client.delete(f"/api/v1.0/chats/{conversation.pk}/")
+    with django_capture_on_commit_callbacks(execute=True):
+        response = api_client.delete(f"/api/v1.0/chats/{conversation.pk}/")
 
     assert response.status_code == status.HTTP_204_NO_CONTENT
     assert delete_mock.call_count == 1
@@ -76,7 +101,9 @@ def test_delete_conversation_drops_rag_collection(api_client, albert_settings):
 
 
 @respx.mock
-def test_delete_conversation_without_collection_skips_backend(api_client, albert_settings):
+def test_delete_conversation_without_collection_skips_backend(
+    api_client, albert_settings, django_capture_on_commit_callbacks
+):
     """A conversation that never indexed anything must not call the RAG backend."""
     conversation = ChatConversationFactory(collection_id=None)
     delete_mock = respx.delete(f"{albert_settings.ALBERT_API_URL}/v1/collections/anything").mock(
@@ -84,14 +111,17 @@ def test_delete_conversation_without_collection_skips_backend(api_client, albert
     )
 
     api_client.force_login(conversation.owner)
-    response = api_client.delete(f"/api/v1.0/chats/{conversation.pk}/")
+    with django_capture_on_commit_callbacks(execute=True):
+        response = api_client.delete(f"/api/v1.0/chats/{conversation.pk}/")
 
     assert response.status_code == status.HTTP_204_NO_CONTENT
     assert delete_mock.call_count == 0
 
 
 @respx.mock
-def test_delete_conversation_succeeds_when_backend_fails(api_client, albert_settings, caplog):
+def test_delete_conversation_succeeds_when_backend_fails(
+    api_client, albert_settings, caplog, django_capture_on_commit_callbacks
+):
     """A backend failure must be logged but must not block the conversation delete."""
     conversation = ChatConversationFactory(collection_id="11")
     respx.delete(f"{albert_settings.ALBERT_API_URL}/v1/collections/11").mock(
@@ -100,7 +130,8 @@ def test_delete_conversation_succeeds_when_backend_fails(api_client, albert_sett
     caplog.set_level(logging.ERROR, logger="chat.views")
 
     api_client.force_login(conversation.owner)
-    response = api_client.delete(f"/api/v1.0/chats/{conversation.pk}/")
+    with django_capture_on_commit_callbacks(execute=True):
+        response = api_client.delete(f"/api/v1.0/chats/{conversation.pk}/")
 
     assert response.status_code == status.HTTP_204_NO_CONTENT
     assert not ChatConversation.objects.filter(id=conversation.pk).exists()
@@ -109,7 +140,7 @@ def test_delete_conversation_succeeds_when_backend_fails(api_client, albert_sett
     assert record.msg["collection_id"] == "11"
 
 
-def test_delete_conversation_cleans_up_s3_blobs(api_client):
+def test_delete_conversation_cleans_up_s3_blobs(api_client, django_capture_on_commit_callbacks):
     """Deleting a conversation removes its attachments' S3 blobs, companion included."""
     conversation = ChatConversationFactory()
     original = ChatConversationAttachmentFactory(
@@ -128,7 +159,10 @@ def test_delete_conversation_cleans_up_s3_blobs(api_client):
     )
     api_client.force_login(conversation.owner)
 
-    with mock.patch("chat.views.helpers.default_storage.delete") as storage_delete:
+    with (
+        mock.patch("chat.views.helpers.default_storage.delete") as storage_delete,
+        django_capture_on_commit_callbacks(execute=True),
+    ):
         response = api_client.delete(f"/api/v1.0/chats/{conversation.pk}/")
 
     assert response.status_code == status.HTTP_204_NO_CONTENT
@@ -164,7 +198,10 @@ def test_delete_conversation_dedupes_legacy_shared_s3_key(api_client):
     )
     api_client.force_login(conversation.owner)
 
-    with mock.patch("chat.views.helpers.default_storage.delete") as storage_delete:
+    with (
+        mock.patch("chat.views.helpers.default_storage.delete") as storage_delete,
+        django_capture_on_commit_callbacks(execute=True),
+    ):
         response = api_client.delete(f"/api/v1.0/chats/{conversation.pk}/")
 
     assert response.status_code == status.HTTP_204_NO_CONTENT
@@ -173,7 +210,9 @@ def test_delete_conversation_dedupes_legacy_shared_s3_key(api_client):
     assert deleted_keys == {original.key, other.key}
 
 
-def test_delete_conversation_tolerates_s3_failure(api_client, caplog):
+def test_delete_conversation_tolerates_s3_failure(
+    api_client, caplog, django_capture_on_commit_callbacks
+):
     """An S3 cleanup error is logged but never blocks the conversation delete."""
     conversation = ChatConversationFactory()
     ChatConversationAttachmentFactory(
@@ -185,9 +224,12 @@ def test_delete_conversation_tolerates_s3_failure(api_client, caplog):
     api_client.force_login(conversation.owner)
     caplog.set_level(logging.ERROR, logger="chat.views")
 
-    with mock.patch(
-        "chat.views.helpers.default_storage.delete",
-        side_effect=ClientError({"Error": {"Code": "InternalError"}}, "DeleteObject"),
+    with (
+        mock.patch(
+            "chat.views.helpers.default_storage.delete",
+            side_effect=ClientError({"Error": {"Code": "InternalError"}}, "DeleteObject"),
+        ),
+        django_capture_on_commit_callbacks(execute=True),
     ):
         response = api_client.delete(f"/api/v1.0/chats/{conversation.pk}/")
 

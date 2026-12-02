@@ -174,20 +174,22 @@ async def stream_with_keepalive_async(
         while True:
             try:
                 item = await asyncio.wait_for(q.get(), timeout=settings.KEEPALIVE_INTERVAL)
-                if item is None:
-                    break
-                if isinstance(item, Exception):
-                    raise item
-                yield item
             except asyncio.TimeoutError:
-                # No data received within interval
+                # The producer may have queued the final frames at the deadline.
+                if not q.empty():
+                    continue
                 if finished.is_set():
-                    # Producer is done, queue is empty (else we would not have timed out)
                     break
-
                 logger.debug("keepalive_sent")
                 await _call_keepalive_async(on_keepalive)
                 yield keepalive_message
+                continue
+
+            if item is None:
+                break
+            if isinstance(item, Exception):
+                raise item
+            yield item
     finally:
         if not producer_task.done():
             # The reader left before the source was done, which on ASGI is what

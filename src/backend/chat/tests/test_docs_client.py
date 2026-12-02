@@ -45,14 +45,13 @@ def test_docs_client_init_api_url(settings):
     assert client.api_url == "http://docs.example.com/external_api/v1.0/"
 
 
-def test_docs_client_init_api_url_without_trailing_slash(settings):
-    """DOCS_BASE_URL without a trailing slash must still produce a correct api_url."""
-    settings.DOCS_BASE_URL = "http://docs.example.com"
+@pytest.mark.parametrize("trailing_slash", ["", "/"])
+def test_docs_client_keeps_deployment_prefix(settings, trailing_slash):
+    """The API path must stay under the deployment prefix."""
+    settings.DOCS_BASE_URL = f"https://docs.example.com/impress{trailing_slash}"
     settings.DOCS_API_TIMEOUT = 10
     client = DocsClient()
-    # urljoin("http://docs.example.com", "external_api/v1.0/") →
-    # "http://docs.example.com/external_api/v1.0/"
-    assert client.api_url == "http://docs.example.com/external_api/v1.0/"
+    assert client.api_url == "https://docs.example.com/impress/external_api/v1.0/"
 
 
 # ---------------------------------------------------------------------------
