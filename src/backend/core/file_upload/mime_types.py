@@ -128,3 +128,10 @@ def resolve_markdown_content_type(file_name: str | None, content_type: str | Non
     ):
         return "text/markdown"
     return content_type
+
+
+def resolve_csv_content_type(file_name: str, detected_type: str) -> str:
+    """Use the CSV extension when libmagic can only identify plain text."""
+    if detected_type == "text/plain" and file_name.lower().endswith(".csv"):
+        return "text/csv"
+    return detected_type

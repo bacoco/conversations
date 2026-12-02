@@ -23,6 +23,7 @@ from core.analytics import capture_event
 from core.api.viewsets import SerializerPerActionMixin
 from core.file_upload import enums
 from core.file_upload.enums import AttachmentStatus
+from core.file_upload.mime_types import resolve_csv_content_type
 from core.file_upload.mixins import AttachmentMixin
 from core.file_upload.serializers import FileUploadSerializer
 
@@ -134,7 +135,9 @@ class BaseAttachmentViewSet(
 
         original_type = attachment.content_type
         original_size = attachment.size
-        self._mark_for_scan(attachment, mimetype, size)
+        self._mark_for_scan(
+            attachment, resolve_csv_content_type(attachment.file_name, mimetype), size
+        )
         try:
             malware_detection.analyse_file(
                 attachment.key,
@@ -236,7 +239,7 @@ class BaseAttachmentViewSet(
                 "upload_state": AttachmentStatus.ANALYZING,
                 "key": stored_path,
                 "file_name": file_name,
-                "content_type": mimetype,
+                "content_type": resolve_csv_content_type(file_name, mimetype),
                 "size": file_size,
             }
             attachment = (create_attachment or self._store_backend_attachment)(fields)
