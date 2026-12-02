@@ -789,6 +789,26 @@ def test_only_project_owner_can_stage_a_replacement(api_client):
 
 
 @pytest.mark.django_db(transaction=True)
+def test_deleting_original_cancels_pending_replacement(api_client):
+    original, url, prefix = _original_attachment(api_client)
+    with mock.patch("chat.views.attachments.malware_detection.analyse_file"):
+        response = _replace_request(api_client, url)
+    assert response.status_code == 201
+    candidate = models.ChatConversationAttachment.objects.get(pk=response.json()["id"])
+    assert candidate.replaces_id == original.pk
+
+    assert api_client.delete(f"{prefix}{original.pk}/").status_code == 204
+    with mock.patch("chat.malware_detection.index_project_attachment_task.delay") as enqueue:
+        malware_detection.project_safe_attachment_callback(
+            candidate.key, project_id=original.project_id
+        )
+    enqueue.assert_not_called()
+    assert not original.project.attachments.exists()
+    assert not default_storage.exists(original.key)
+    assert not default_storage.exists(candidate.key)
+
+
+@pytest.mark.django_db(transaction=True)
 @override_settings(PROJECT_FILES_MAX_COUNT=1, FILE_UPLOAD_MODE=FileUploadMode.PRESIGNED_URL)
 def test_project_replace_presigned_keeps_original_until_scan_success(api_client):
     original, url, prefix = _original_attachment(api_client)

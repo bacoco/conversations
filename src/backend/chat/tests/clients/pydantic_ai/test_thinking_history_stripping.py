@@ -2,7 +2,7 @@
 
 # pylint: disable=protected-access
 import json
-from unittest.mock import MagicMock, PropertyMock, patch
+from unittest.mock import PropertyMock, patch
 
 import pytest
 from asgiref.sync import sync_to_async
@@ -17,14 +17,11 @@ from pydantic_ai.messages import (
 )
 
 from core.file_upload.enums import AttachmentStatus
-from chat.ai_sdk_types import TextUIPart, UIMessage
-from chat.clients.pydantic_ai import AIAgentService
-from chat.factories import ChatConversationFactory
-from chat.turn.prompt import strip_thinking_parts
 
 from chat.ai_sdk_types import FileUIPart, TextUIPart, UIMessage
-from chat.clients.pydantic_ai import AIAgentService, _strip_thinking_parts
+from chat.clients.pydantic_ai import AIAgentService
 from chat.factories import ChatConversationAttachmentFactory, ChatConversationFactory
+from chat.turn.prompt import strip_thinking_parts
 
 # The async ORM uses a separate connection that needs transactional cleanup.
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -90,12 +87,6 @@ def _pydantic_messages_with_thinking():
     return json.loads(ModelMessagesTypeAdapter.dump_json(messages).decode())
 
 
-def _mock_infer_model_profile(supports_thinking: bool):
-    mock_model_profile = MagicMock()
-    mock_model_profile.supports_thinking = supports_thinking
-    return mock_model_profile
-
-
 @pytest.mark.asyncio
 async def test_thinking_parts_stripped_when_model_does_not_support_thinking():
     """When model profile.supports_thinking is False, ThinkingPart is removed from history."""
@@ -107,12 +98,11 @@ async def test_thinking_parts_stripped_when_model_does_not_support_thinking():
         id="msg-1", role="user", content="Hello", parts=[TextUIPart(type="text", text="Hello")]
     )
 
-    with (
-        patch(
-            "chat.turn.prompt.infer_model_profile",
-            return_value=_mock_infer_model_profile(supports_thinking=False),
-        ),
-        patch("chat.turn.prompt.update_history_local_urls", side_effect=lambda _conv, h: h),
+    with patch.object(
+        type(service.conversation_agent.model),
+        "profile",
+        new_callable=PropertyMock,
+        return_value={"supports_thinking": False},
     ):
         history = (await service._prepare_agent_run([ui_message])).history
 
@@ -134,14 +124,11 @@ async def test_thinking_parts_kept_when_model_supports_thinking():
     )
 
     model_class = type(service.conversation_agent.model)
-    with (
-        patch.object(
-            model_class,
-            "profile",
-            new_callable=PropertyMock,
-            return_value=MagicMock(supports_thinking=True),
-        ),
-        patch("chat.turn.prompt.update_history_local_urls", side_effect=lambda _conv, h: h),
+    with patch.object(
+        model_class,
+        "profile",
+        new_callable=PropertyMock,
+        return_value={"supports_thinking": True},
     ):
         history = (await service._prepare_agent_run([ui_message])).history
 
@@ -189,9 +176,9 @@ async def test_prepared_model_media_only_signs_ready_conversation_images():
         "chat.agents.local_media_url_processors._get_file_url_for_llm",
         return_value="https://files.example.test/ready",
     ) as authorize:
-        _, images, _, _, _, history, _ = await service._prepare_agent_run([message])
+        inputs = await service._prepare_agent_run([message])
 
-    assert [part.url for part in images] == ["https://files.example.test/ready"]
-    assert history[0].parts[0].content == ["Older sample"]
+    assert [part.url for part in inputs.input_images] == ["https://files.example.test/ready"]
+    assert inputs.history[0].parts[0].content == ["Older sample"]
     assert authorize.call_count == 1
     assert authorize.call_args.args[0] == ready.key

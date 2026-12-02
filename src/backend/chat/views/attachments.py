@@ -542,6 +542,10 @@ class ChatProjectAttachmentViewSet(  # pylint: disable=too-many-ancestors
     def perform_destroy(self, instance):
         """Remove an attachment and its associated storage and index entries."""
         self._lock_project()
-        current = self.get_queryset().select_for_update().filter(pk=instance.pk).first()
+        locked = self.get_queryset().select_for_update()
+        current = locked.filter(pk=instance.pk).first()
         if current is not None:
+            replacement = locked.filter(replaces=current).first()
+            if replacement is not None:
+                delete_project_attachment(replacement, defer_storage=True)
             delete_project_attachment(current, defer_storage=True)

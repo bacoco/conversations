@@ -966,7 +966,6 @@ class AIAgentService:  # pylint: disable=too-many-instance-attributes
 
         return False
 
-
     async def _parse_input_documents(self, documents: List[BinaryContent | DocumentUrl]):
         """
         Parse and store input documents in the conversation's document store.
@@ -1869,7 +1868,13 @@ class AIAgentService:  # pylint: disable=too-many-instance-attributes
             # the stale copy would erase it.
             self.conversation.refresh_from_db(
                 from_queryset=models.ChatConversation.objects.select_for_update(),
-                fields=["messages", "pydantic_messages", "agent_usage", "title", "title_set_by_user_at"],
+                fields=[
+                    "messages",
+                    "pydantic_messages",
+                    "agent_usage",
+                    "title",
+                    "title_set_by_user_at",
+                ],
             )
             conversation_usage = prepare_update_conversation(
                 self.conversation,

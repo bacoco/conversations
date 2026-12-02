@@ -5,7 +5,6 @@ stored OIDC access token. The action lives in its own mixin so the main viewset
 stays readable.
 """
 
-
 from django.conf import settings
 from django.utils import formats, timezone
 from django.utils.translation import gettext as _

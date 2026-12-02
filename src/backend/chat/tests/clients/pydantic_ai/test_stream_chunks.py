@@ -278,7 +278,7 @@ async def test_the_next_turn_folds_what_the_last_one_left():
     owner = interrupted.user
     await sync_to_async(conversation.refresh_from_db)()
     second = _service_with_model(conversation, _hello_model, owner=owner)
-    async for _ in second.stream_data_async([QUESTION]):
+    async for _ in second.stream_data_async([QUESTION.model_copy(update={"id": "q-2"})]):
         pass
 
     await sync_to_async(conversation.refresh_from_db)()
@@ -320,7 +320,7 @@ async def test_two_turns_at_once_do_not_corrupt_each_other():
 
     # A second turn starts on the same conversation while the first is live.
     second = _service_with_model(conversation, _hello_model, owner=owner)
-    async for _ in second.stream_data_async([QUESTION]):
+    async for _ in second.stream_data_async([QUESTION.model_copy(update={"id": "q-2"})]):
         pass
 
     await sync_to_async(conversation.refresh_from_db)()
@@ -549,7 +549,7 @@ async def test_a_stopped_turn_is_filed_before_the_next_one_starts():
 
     await sync_to_async(conversation.refresh_from_db)()
     second = _service_with_model(conversation, _hello_model, owner=owner)
-    async for _ in second.stream_data_async([QUESTION]):
+    async for _ in second.stream_data_async([QUESTION.model_copy(update={"id": "q-2"})]):
         pass
 
     await sync_to_async(conversation.refresh_from_db)()
@@ -560,8 +560,9 @@ async def test_a_stopped_turn_is_filed_before_the_next_one_starts():
 
 
 @pytest.mark.asyncio
-async def test_a_turn_that_errors_stores_its_question_once():
-    """The error path stored the question while the trail already held it."""
+@pytest.mark.parametrize("attempts", [1, 2])
+async def test_a_turn_that_errors_stores_its_question_once(attempts):
+    """Retrying the same failed message does not duplicate its question."""
     conversation = await sync_to_async(ChatConversationFactory)()
 
     async def failing_model(_messages, _info):
@@ -569,12 +570,16 @@ async def test_a_turn_that_errors_stores_its_question_once():
         raise ModelHTTPError(status_code=429, model_name="test-model")
         yield  # pragma: no cover - makes this an async generator
 
-    service = _service_with_model(conversation, failing_model)
-    async for _ in service.stream_data_async([QUESTION]):
-        pass
+    for _ in range(attempts):
+        service = _service_with_model(conversation, failing_model)
+        async for _ in service.stream_data_async([QUESTION]):
+            pass
 
     await sync_to_async(conversation.refresh_from_db)()
-    assert [message.role for message in conversation.messages] == ["user"]
+    assert [(message.role, message.id) for message in conversation.messages] == [
+        ("user", QUESTION.id)
+    ]
+    assert len(conversation.pydantic_messages) == 1
     assert await _chunks(conversation) == []
 
 
@@ -698,7 +703,7 @@ async def test_a_trail_holding_an_unanswered_tool_call_does_not_break_the_next_t
 
     # The turn that folds it in has to be able to run at all.
     second = _service_with_model(conversation, _hello_model, owner=owner)
-    async for _ in second.stream_data_async([QUESTION]):
+    async for _ in second.stream_data_async([QUESTION.model_copy(update={"id": "q-2"})]):
         pass
 
     stored = await ChatConversation.objects.aget(pk=conversation.pk)

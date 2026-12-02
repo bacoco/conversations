@@ -56,12 +56,14 @@ export const useGuidedFill = ({
   >([]);
   const [isAdjusting, setIsAdjusting] = useState(false);
   const controllerRef = useRef<AbortController | null>(null);
+  const finishRequestedRef = useRef(false);
 
   const ask = useCallback(
     (history: Exchange[], finishNow = false) => {
       controllerRef.current?.abort();
       const controller = new AbortController();
       controllerRef.current = controller;
+      finishRequestedRef.current = finishNow;
       setStatus('loading');
       nextFillStep(
         template,
@@ -99,7 +101,8 @@ export const useGuidedFill = ({
     return () => controllerRef.current?.abort();
   }, [ask, restartKey, enabled]);
 
-  const question = step?.kind === 'question' ? step : null;
+  const question =
+    status === 'ready' && step?.kind === 'question' ? step : null;
   const final = step?.kind === 'final' ? step : null;
 
   const reply = (text: string, skipped = false) => {
@@ -172,7 +175,7 @@ export const useGuidedFill = ({
     skip: () => reply(t('I do not know, skip this question.'), true),
     /** Stop the questions: the prompt is written with what is known. */
     finish: () => ask(exchanges, true),
-    retry: () => ask(exchanges),
+    retry: () => ask(exchanges, finishRequestedRef.current),
     adjust,
   };
 };

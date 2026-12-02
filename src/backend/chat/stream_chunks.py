@@ -290,9 +290,15 @@ def _fold_one(conversation, trail, request_message_id: str | None = None) -> boo
         if not deleted:
             turn_logger.info("trail_already_filed", conversation_id=conversation.pk, run_id=run_id)
             return False
-        if ui_messages:
-            if request_message_id and ui_messages[0].role == "user":
+        if ui_messages and request_message_id and ui_messages[0].role == "user":
+            if any(
+                item.role == "user" and item.id == request_message_id
+                for item in conversation.messages
+            ):
+                ui_messages = ui_messages[1:]
+            else:
                 ui_messages[0].id = request_message_id
+        if ui_messages:
             conversation.messages = list(conversation.messages) + ui_messages
             conversation.pydantic_messages = conversation.pydantic_messages + _dump(messages)
             conversation.save(update_fields=["messages", "pydantic_messages", "updated_at"])

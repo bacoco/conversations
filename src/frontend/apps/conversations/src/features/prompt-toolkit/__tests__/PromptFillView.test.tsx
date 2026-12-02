@@ -60,7 +60,6 @@ describe('guided prompt filling', () => {
     expect(await screen.findByText('Who is it for?')).toBeInTheDocument();
     const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(init.body as string).toContain('[recipient]');
-    // Nestor talks with the stronger chat model.
     expect(init.body as string).toContain('openweight-medium');
 
     fireEvent.click(screen.getByRole('button', { name: 'My team' }));
@@ -76,6 +75,37 @@ describe('guided prompt filling', () => {
       'Write an email to my team about the move.',
     );
     expect(usePromptToolkitStore.getState().fill).toBeNull();
+  });
+
+  it('keeps the answered question once and retries the same request after a 503', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(completion({ message: 'What is the name?' }))
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(completion({ message: 'What did they achieve?' }));
+    vi.stubGlobal('fetch', fetchMock);
+    render(<PromptFillView template={TEMPLATE} title="Annual review" />);
+
+    await screen.findByText('What is the name?');
+    fireEvent.change(screen.getByRole('textbox', { name: 'Your answer' }), {
+      target: { value: 'Toto' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+
+    await screen.findByRole('alert');
+    expect(screen.getAllByText('What is the name?')).toHaveLength(1);
+    expect(screen.getByText('Toto')).toBeInTheDocument();
+    expect(
+      screen.queryByRole('textbox', { name: 'Your answer' }),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(
+      await screen.findByText('What did they achieve?'),
+    ).toBeInTheDocument();
+    expect(fetchMock.mock.calls[2][1].body).toBe(
+      fetchMock.mock.calls[1][1].body,
+    );
   });
 
   it('reports a denied copy and lets the user copy the same prompt again', async () => {
