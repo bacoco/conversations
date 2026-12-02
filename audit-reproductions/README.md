@@ -16,3 +16,5 @@ Copy each standalone test to `src/backend` and run the relevant file with `pytho
 | [#1064](https://github.com/suitenumerique/conversations/issues/1064) | `test_project_resurrection.py` orders two real requests; `test_stale_patch.py` injects the ordering at the update boundary for projects and conversations. |
 
 For the report on cache key collisions, the regression is part of [PR #1077](https://github.com/suitenumerique/conversations/pull/1077). The streaming harness and terminal captures are also [available](../sse-keepalive/).
+
+For #1052, `check_maintenance_closed_port.py` is a standalone Django check for an application container. Mount that revision's backend source at `/audit`, set the standard test environment including `DJANGO_CONFIGURATION=Test`, `DJANGO_SETTINGS_MODULE=conversations.settings`, `DB_HOST=127.0.0.1`, and `DB_PORT=1`, and run the script with the container network disabled. It first verifies that it cannot connect to PostgreSQL, then runs the actual configuration and chat API requests.

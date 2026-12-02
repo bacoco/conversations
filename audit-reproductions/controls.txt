@@ -8,5 +8,9 @@ dinum normal exit=0 executed=yes
 dinum empty-error exit=0 executed=no
 dinum partial exit=0 executed=yes
 nestor-after normal exit=0 executed=yes
-nestor-after empty-error exit=22 executed=no
+nestor-after empty-error exit=6 executed=no
 nestor-after partial exit=18 executed=no
+
+Real closed-port check from isolated app containers with no network.
+Official v0.0.31 — config=500, chats=503.
+Nestor d2c620fe — config=200, chats=503, maintenance.enabled=true.
