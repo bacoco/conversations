@@ -47,6 +47,19 @@ describe('<PanelHome />', () => {
     expect(document.body.textContent).not.toMatch(/prompt/i);
   });
 
+  it('opens the presentation directly from the home cards', () => {
+    render(<PanelHome />);
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Watch the presentation' }),
+    );
+
+    expect(useTourStore.getState()).toMatchObject({
+      active: true,
+      onFilm: true,
+    });
+  });
+
   it('offers to resume a transcription that is waiting', () => {
     useRecorderStore.getState().claim('user-a');
     useRecorderStore

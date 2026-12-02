@@ -313,6 +313,15 @@ const NestorHeader = () => {
           {t('Nestor, your coach for asking AI well')}
         </Text>
       </Box>
+      <Button
+        size="small"
+        color="neutral"
+        variant="tertiary"
+        onClick={startTour}
+        icon={<Icon iconName="play_circle" $size="18px" />}
+      >
+        {t('Watch the presentation')}
+      </Button>
     </Box>
   );
 };
