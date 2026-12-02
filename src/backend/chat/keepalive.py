@@ -46,7 +46,6 @@ async def stream_with_keepalive_async(
         Any exception raised by the original stream
     """
     q: asyncio.Queue = asyncio.Queue()
-    finished = asyncio.Event()
     keepalive_message = get_keepalive_message()
 
     async def producer():
@@ -60,7 +59,6 @@ async def stream_with_keepalive_async(
             # This ensures errors aren't silently swallowed.
             await q.put(exc)
         finally:
-            finished.set()
             await q.put(None)  # Sentinel to signal completion
 
     producer_task = asyncio.create_task(producer())
@@ -69,19 +67,18 @@ async def stream_with_keepalive_async(
         while True:
             try:
                 item = await asyncio.wait_for(q.get(), timeout=settings.KEEPALIVE_INTERVAL)
-                if item is None:
-                    break
-                if isinstance(item, Exception):
-                    raise item
-                yield item
             except asyncio.TimeoutError:
-                # No data received within interval
-                if finished.is_set():
-                    # Producer is done, queue is empty (else we would not have timed out)
-                    break
+                # The producer may have queued the final frames at the deadline.
+                if q.empty():
+                    logger.debug("Send keepalive")
+                    yield keepalive_message
+                continue
 
-                logger.debug("Send keepalive")
-                yield keepalive_message
+            if item is None:
+                break
+            if isinstance(item, Exception):
+                raise item
+            yield item
     finally:
         # Cleanup
         producer_task.cancel()
