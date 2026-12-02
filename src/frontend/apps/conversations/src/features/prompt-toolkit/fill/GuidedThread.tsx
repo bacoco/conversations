@@ -228,11 +228,18 @@ export const GuidedThread = ({
       {status === 'error' && (
         <Box role="alert" $gap="8px" $align="flex-start">
           <Text $size="sm">
-            {t('Nestor could not answer. Check your connection, then retry.')}
+            {t('Nestor could not complete this step. Please retry.')}
           </Text>
-          <Button size="small" onClick={fill.retry}>
-            {t('Retry')}
-          </Button>
+          <Box $direction="row" $gap="8px" $css="flex-wrap: wrap;">
+            <Button size="small" onClick={fill.retry}>
+              {t('Retry')}
+            </Button>
+            {exchanges.length > 0 && !fill.final && (
+              <Button size="small" variant="secondary" onClick={fill.finish}>
+                {t('Finish now')}
+              </Button>
+            )}
+          </Box>
         </Box>
       )}
       {/* Scrolled into view above the coach's bottom bar, not under it. */}

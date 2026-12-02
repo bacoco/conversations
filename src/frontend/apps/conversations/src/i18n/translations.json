@@ -1730,7 +1730,7 @@
       "Nestor asks you two or three questions, then writes a stronger version of your prompt.": "Nestor vous pose deux ou trois questions, puis rédige une version plus solide de votre demande.",
       "Nestor asks you two or three questions, then writes a stronger version.": "Nestor vous pose deux ou trois questions, puis rédige une version plus solide.",
       "Nestor asks you what is missing, then writes the complete prompt.": "Nestor vous demande ce qui manque, puis rédige le prompt complet.",
-      "Nestor could not answer. Check your connection, then retry.": "Nestor n’a pas pu répondre. Vérifiez votre connexion, puis réessayez.",
+      "Nestor could not complete this step. Please retry.": "Nestor n’a pas pu terminer cette étape. Réessayez.",
       "Nestor could not change the prompt. Please retry.": "Nestor n’a pas pu modifier la demande. Réessayez.",
       "Nestor could not compare the two versions. Please retry.": "Nestor n’a pas pu comparer les deux versions. Réessayez.",
       "Nestor could not describe your style. Please retry.": "Nestor n’a pas pu décrire votre style. Réessayez.",

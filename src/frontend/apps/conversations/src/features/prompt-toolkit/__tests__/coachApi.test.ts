@@ -3,6 +3,7 @@ import {
   extractJson,
   formatConversationContext,
   keepPastedTexts,
+  nextFillStep,
   numberPrompts,
   parseAnalysis,
   parseImprovement,
@@ -172,5 +173,61 @@ describe('the answers the user gave to Nestor', () => {
         'Rédige une note pour mon équipe de 12 agents, pour les informer des nouvelles règles du télétravail.',
       ),
     ).toEqual([]);
+  });
+});
+
+describe('guided replies to a meeting invitation', () => {
+  const question = 'Comment souhaitez-vous signer votre réponse ?';
+  const template = 'Rédige une réponse à ce courriel avec [une signature].';
+  const answers = [{ question, answer: 'Cordialement' }];
+  const finalPrompt =
+    'Rédige une réponse au courriel. Termine par Cordialement.';
+
+  const completion = (reply: Record<string, unknown>) =>
+    new Response(
+      JSON.stringify({
+        choices: [{ message: { content: JSON.stringify(reply) } }],
+      }),
+    );
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('recovers when the model repeats the question verbatim after a valid answer', async () => {
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(completion({ message: question }))
+      .mockResolvedValueOnce(completion({ final_prompt: finalPrompt }));
+    vi.stubGlobal('fetch', fetch);
+
+    await expect(nextFillStep(template, answers, 'French')).resolves.toEqual({
+      kind: 'final',
+      prompt: finalPrompt,
+    });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(fetch.mock.calls[1][1].body).messages).toContainEqual({
+      role: 'user',
+      content: 'Cordialement',
+    });
+  });
+
+  it('keeps a genuine clarification after an ambiguous answer', async () => {
+    const clarification = 'Préférez-vous « Cordialement » ou « Bien à vous » ?';
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(completion({ message: clarification }));
+    vi.stubGlobal('fetch', fetch);
+
+    await expect(
+      nextFillStep(
+        template,
+        [{ question, answer: 'Je ne sais pas' }],
+        'French',
+      ),
+    ).resolves.toEqual({
+      kind: 'question',
+      question: clarification,
+      suggestions: [],
+    });
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 });

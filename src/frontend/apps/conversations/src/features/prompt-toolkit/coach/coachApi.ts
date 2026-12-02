@@ -530,6 +530,7 @@ How you work:
 - You hold a real conversation in ${language}, addressing the user formally (in French, use "vous"). React to each answer in one short, natural sentence before moving on, then ask for what is missing.
 - Ask one question at a time, and only about what the template really needs: the parts between [brackets]. When a part is a text to paste (an email, notes, a document), ask the user to paste it.
 - If an answer cannot be used (gibberish, off-topic, too vague), say so kindly, explain what you need and ask again, with an example.
+- Check the earlier questions and answers before asking another question. A conventional closing such as "Cordialement" is enough if you asked how to close an email.
 - When you ask the user to paste text, a short phrase can be the whole text. Use it as given unless the user says it is not the text.
 - Respect the user's answers: never question, judge or correct a plausible choice (a recipient, a tone, a subject), even an unusual one such as "my mother". Take it and move on.
 - If the user asks you something, answer it first.
@@ -630,9 +631,33 @@ export const nextFillStep = async (
         'I have nothing more to add: return the final prompt now, as JSON {"final_prompt": "..."}.',
     });
   }
-  let step = cleanFillStep(
-    parseFillStep(await completeMessages(messages, signal, 0.3, FILL_MODEL)),
-  );
+  const readStep = async () =>
+    cleanFillStep(
+      parseFillStep(
+        await completeMessages(
+          messages,
+          signal,
+          0.3,
+          FILL_MODEL,
+          WRITE_TIMEOUT_MS,
+        ),
+      ),
+    );
+  const lastQuestion = answers.at(-1)?.question;
+  const repeatsLastQuestion = (step: FillStep) =>
+    step.kind === 'question' &&
+    lastQuestion !== undefined &&
+    sameWords(step.question, lastQuestion);
+
+  let step = await readStep();
+  if (repeatsLastQuestion(step)) {
+    messages.push({
+      role: 'user',
+      content:
+        'The last question was already asked. Use the answer just given and move on to the next missing detail or return the final prompt. If you genuinely need clarification, explain what is missing and ask a more specific question.',
+    });
+    step = await readStep();
+  }
 
   // A "final" prompt with blanks left is not final: ask for them, or, when
   // the user is done, have them removed. One extra round is enough.
@@ -650,9 +675,7 @@ export const nextFillStep = async (
           : `These parts are still missing: ${missing.join(', ')}. Ask me for the first one, as JSON {"message": "...", "suggestions": [...]}.`,
       },
     );
-    step = cleanFillStep(
-      parseFillStep(await completeMessages(messages, signal, 0.3, FILL_MODEL)),
-    );
+    step = await readStep();
   }
   // Every answer the user gave must be in the final prompt: one more round
   // when the model dropped some.
@@ -673,12 +696,13 @@ export const nextFillStep = async (
           )}. Return the final prompt with all of it, as JSON {"final_prompt": "..."}.`,
       },
     );
-    const retry = cleanFillStep(
-      parseFillStep(await completeMessages(messages, signal, 0.3, FILL_MODEL)),
-    );
+    const retry = await readStep();
     if (retry.kind === 'final') {
       step = { ...retry, message: retry.message ?? step.message };
     }
+  }
+  if (repeatsLastQuestion(step)) {
+    throw new CoachError('The coach repeated the previous question');
   }
   return step.kind === 'final'
     ? { ...step, prompt: keepPastedTexts(template, step.prompt) }
