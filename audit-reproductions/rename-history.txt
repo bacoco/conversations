@@ -1,0 +1,11 @@
+Official v0.0.31 (3fb6a8d5)
+conversation delete_during_patch False http 200 db_title 'New title'
+previous message restored: True
+conversation delete_during_patch True http 200 db_title 'New title'
+previous message restored: True
+
+Nestor downstream (8ad1473f)
+conversation delete_during_patch False http 200 db_title 'New title'
+previous message restored: True
+conversation delete_during_patch True http 404 db_title None
+previous message restored: False
