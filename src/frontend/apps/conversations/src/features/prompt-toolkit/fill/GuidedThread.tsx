@@ -1,4 +1,4 @@
-import { Button } from '@gouvfr-lasuite/cunningham-react';
+import { Button, Loader } from '@gouvfr-lasuite/cunningham-react';
 import { KeyboardEvent, ReactNode, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { css } from 'styled-components';
@@ -162,6 +162,18 @@ export const GuidedThread = ({
                 onPick={reply}
               />
             )}
+          </Box>
+        )}
+        {status === 'loading' && (
+          <Box as="li">
+            <NestorBubble>
+              <Box role="status" $direction="row" $align="center" $gap="8px">
+                <Loader size="small" />
+                {exchanges.length === 0
+                  ? t('Nestor is reading the prompt…')
+                  : t('Nestor is preparing the next step…')}
+              </Box>
+            </NestorBubble>
           </Box>
         )}
       </Box>

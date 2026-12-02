@@ -53,7 +53,7 @@ export const PromptFillView = ({
     mode,
     restartKey: resetCount,
   });
-  const { exchanges, final, status, adjustments, isAdjusting } = fill;
+  const { exchanges, final, adjustments, isAdjusting } = fill;
   const bottomRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -63,14 +63,8 @@ export const PromptFillView = ({
   return (
     <Box $css="min-height: 100%;">
       <CoachStatus
-        isLoading={status === 'loading' || isAdjusting}
-        loadingLabel={
-          isAdjusting
-            ? t('Nestor is changing the prompt…')
-            : exchanges.length === 0
-              ? t('Nestor is reading the prompt…')
-              : t('Nestor is preparing the next step…')
-        }
+        isLoading={isAdjusting}
+        loadingLabel={t('Nestor is changing the prompt…')}
       />
       <Box $gap="14px" $padding={{ all: 'base' }} $css="flex: 1;">
         <Box $direction="row" $align="center" $gap="10px">

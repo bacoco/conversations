@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 
 import { hasPlaceholders, parseFillStep } from '../coach/coachApi';
 import { PromptFillView } from '../fill/PromptFillView';
@@ -75,6 +81,94 @@ describe('guided prompt filling', () => {
       'Write an email to my team about the move.',
     );
     expect(usePromptToolkitStore.getState().fill).toBeNull();
+  });
+
+  it('uses pasted text as provided when it is the only missing part', async () => {
+    const instruction = 'Rewrite the text below in plain language.';
+    const source = 'Bonjour Camille,\n\nLa demande [Accès] coûte $&.\n\nMerci.';
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        completion({ message: 'Paste the source text here.' }),
+      )
+      .mockResolvedValueOnce(
+        completion({ message: 'Please paste it again between triple quotes.' }),
+      );
+    vi.stubGlobal('fetch', fetch);
+
+    render(
+      <PromptFillView
+        template={`${instruction}\n\n"""\n[paste the text here]\n"""`}
+        title="Rewrite"
+      />,
+    );
+
+    const input = await screen.findByRole('textbox', { name: 'Your answer' });
+    fireEvent.change(input, { target: { value: source } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Use this prompt' }),
+    );
+
+    expect(setChatInput).toHaveBeenCalledWith(
+      `${instruction}\n\n"""\n${source}\n"""`,
+    );
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('shows an inline loader once the previous question has been answered', async () => {
+    const question = 'Who is it for?';
+    let finish!: (response: Response) => void;
+    const waiting = new Promise<Response>((resolve) => {
+      finish = resolve;
+    });
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        completion({ message: question, suggestions: ['My team'] }),
+      )
+      .mockReturnValueOnce(waiting);
+    vi.stubGlobal('fetch', fetch);
+    render(<PromptFillView template={TEMPLATE} title="Email" />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'My team' }));
+    const loader = await screen.findByText(
+      'Nestor is preparing the next step…',
+    );
+    const questions = screen.getAllByText(question);
+    expect(questions).toHaveLength(1);
+    expect(questions[0].closest('ol')).toContainElement(loader);
+
+    finish(completion({ final_prompt: 'Write an email to my team.' }));
+    await screen.findByText('Write an email to my team.');
+    expect(loader).not.toBeInTheDocument();
+    expect(screen.getAllByText(question)).toHaveLength(1);
+  });
+
+  it('ignores a question that arrives after changing the template', async () => {
+    let finish!: (response: Response) => void;
+    const waiting = new Promise<Response>((resolve) => {
+      finish = resolve;
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockReturnValueOnce(waiting)
+        .mockResolvedValueOnce(completion({ message: 'What time?' })),
+    );
+    const { rerender } = render(
+      <PromptFillView template={TEMPLATE} title="Email" />,
+    );
+
+    rerender(
+      <PromptFillView template="Schedule a call at [time]." title="Call" />,
+    );
+    await screen.findByText('What time?');
+    await act(async () => finish(completion({ message: 'Who is it for?' })));
+
+    expect(screen.getByText('What time?')).toBeInTheDocument();
+    expect(screen.queryByText('Who is it for?')).not.toBeInTheDocument();
   });
 
   it('reports a denied copy and lets the user copy the same prompt again', async () => {

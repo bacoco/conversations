@@ -210,6 +210,22 @@ describe('guided replies to a meeting invitation', () => {
     });
   });
 
+  it('recovers when the repeated question differs only in typography', async () => {
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        completion({ message: 'comment souhaitez-vous signer votre réponse?' }),
+      )
+      .mockResolvedValueOnce(completion({ final_prompt: finalPrompt }));
+    vi.stubGlobal('fetch', fetch);
+
+    await expect(nextFillStep(template, answers, 'French')).resolves.toEqual({
+      kind: 'final',
+      prompt: finalPrompt,
+    });
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
   it('keeps a genuine clarification after an ambiguous answer', async () => {
     const clarification = 'Préférez-vous « Cordialement » ou « Bien à vous » ?';
     const fetch = vi

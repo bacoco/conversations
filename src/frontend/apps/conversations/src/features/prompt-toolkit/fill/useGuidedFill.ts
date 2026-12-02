@@ -8,6 +8,7 @@ import {
   FillMode,
   FillStep,
   nextFillStep,
+  onlyPastedTextPlaceholder,
   refinePrompt,
 } from '../coach/coachApi';
 
@@ -61,6 +62,29 @@ export const useGuidedFill = ({
   const ask = useCallback(
     (history: Exchange[], finishNow = false) => {
       controllerRef.current?.abort();
+      const sourceSlot =
+        mode === 'template' && !context.trim()
+          ? onlyPastedTextPlaceholder(template)
+          : undefined;
+      if (sourceSlot) {
+        const [answer] = history;
+        setStep(
+          answer || finishNow
+            ? {
+                kind: 'final',
+                prompt: template.replace(sourceSlot, () =>
+                  answer && !answer.skipped ? answer.answer : '',
+                ),
+              }
+            : {
+                kind: 'question',
+                question: t('Paste the source text here.'),
+                suggestions: [],
+              },
+        );
+        setStatus('ready');
+        return;
+      }
       const controller = new AbortController();
       controllerRef.current = controller;
       finishRequestedRef.current = finishNow;
@@ -75,6 +99,7 @@ export const useGuidedFill = ({
         mode,
       )
         .then((next) => {
+          if (controller.signal.aborted) return;
           setStep(next);
           setStatus('ready');
         })
@@ -84,7 +109,7 @@ export const useGuidedFill = ({
           }
         });
     },
-    [template, language, context, mode],
+    [template, language, context, mode, t],
   );
 
   // Start, and start over when asked.

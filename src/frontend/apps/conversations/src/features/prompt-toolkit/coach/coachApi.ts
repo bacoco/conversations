@@ -532,6 +532,7 @@ How you work:
 - If an answer cannot be used (gibberish, off-topic, too vague), say so kindly, explain what you need and ask again, with an example.
 - Check the earlier questions and answers before asking another question. A conventional closing such as "Cordialement" is enough if you asked how to close an email.
 - When you ask the user to paste text, a short phrase can be the whole text. Use it as given unless the user says it is not the text.
+- Accept a pasted text as given. Add quotation markers yourself; never ask the user to paste the same text again to add those markers.
 - Respect the user's answers: never question, judge or correct a plausible choice (a recipient, a tone, a subject), even an unusual one such as "my mother". Take it and move on.
 - If the user asks you something, answer it first.
 - Never ask for information the template does not need. Never mention brackets, placeholders or the template.
@@ -643,11 +644,11 @@ export const nextFillStep = async (
         ),
       ),
     );
-  const lastQuestion = answers.at(-1)?.question;
+  const lastQuestion = questionKey(answers.at(-1)?.question ?? '');
   const repeatsLastQuestion = (step: FillStep) =>
     step.kind === 'question' &&
-    lastQuestion !== undefined &&
-    sameWords(step.question, lastQuestion);
+    lastQuestion !== '' &&
+    questionKey(step.question) === lastQuestion;
 
   let step = await readStep();
   if (repeatsLastQuestion(step)) {
@@ -754,6 +755,24 @@ const PASTED_TEXT = /"""\n?([\s\S]*?)\n?"""/g;
 
 const pastedTexts = (text: string) =>
   [...text.matchAll(PASTED_TEXT)].map((match) => match[1]);
+
+export const onlyPastedTextPlaceholder = (template: string) => {
+  const [placeholder, extra] = placeholdersOf(template);
+  return placeholder &&
+    !extra &&
+    pastedTexts(template).some((text) => text.trim() === placeholder)
+    ? placeholder
+    : undefined;
+};
+
+const questionKey = (question: string) =>
+  question
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/[‘’]/g, "'")
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/\s*[.!?]+$/, '');
 
 const sameWords = (a: string, b: string) =>
   a.replace(/\s+/g, ' ').trim() === b.replace(/\s+/g, ' ').trim();
