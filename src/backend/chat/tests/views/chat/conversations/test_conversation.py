@@ -233,7 +233,9 @@ def test_post_conversation_data_protocol(api_client, mock_openai_stream, hello_c
     _assert_english_system_prompts(json.loads(mock_openai_stream.calls.last.request.content))
 
     chat_conversation.refresh_from_db()
-    _assert_hello_messages(chat_conversation, timezone.now(), data["messages"][-1]["id"])
+    _assert_hello_messages(
+        chat_conversation, timezone.now(), hello_conversation_data["messages"][-1]["id"]
+    )
 
     _run_id = chat_conversation.pydantic_messages[0]["run_id"]
     assert chat_conversation.pydantic_messages == [
@@ -279,7 +281,9 @@ def test_post_conversation_data_protocol_drops_keepalive_after_the_terminator(
     assert mock_openai_stream.called
 
     chat_conversation.refresh_from_db()
-    _assert_hello_messages(chat_conversation, timezone.now(), data["messages"][-1]["id"])
+    _assert_hello_messages(
+        chat_conversation, timezone.now(), hello_conversation_data["messages"][-1]["id"]
+    )
 
     _run_id = chat_conversation.pydantic_messages[0]["run_id"]
     assert chat_conversation.pydantic_messages == [

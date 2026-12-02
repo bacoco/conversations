@@ -445,7 +445,9 @@ def test_project_attachment_delete_skips_backend_when_no_doc_id(api_client, albe
 
 @respx.mock
 @pytest.mark.django_db(transaction=True)
-def test_project_attachment_delete_succeeds_when_backend_fails(api_client, albert_settings, caplog):
+def test_project_attachment_delete_succeeds_when_backend_fails(
+    api_client, albert_settings, caplog, django_capture_on_commit_callbacks
+):
     """A backend failure is logged but does not block the attachment delete."""
     project = factories.ChatProjectFactory(collection_id="42")
     attachment = factories.ChatProjectAttachmentFactory(
@@ -456,14 +458,15 @@ def test_project_attachment_delete_succeeds_when_backend_fails(api_client, alber
     respx.delete(f"{albert_settings.ALBERT_API_URL}/v1/documents/123").mock(
         return_value=httpx.Response(http_status.HTTP_500_INTERNAL_SERVER_ERROR)
     )
-    caplog.set_level(logging.ERROR, logger="chat.views")
+    caplog.set_level(logging.ERROR, logger="chat.project_attachment_lifecycle")
 
     url = f"/api/v1.0/projects/{project.pk}/attachments/{attachment.pk!s}/"
-    response = api_client.delete(url)
+    with django_capture_on_commit_callbacks(execute=True):
+        response = api_client.delete(url)
 
     assert response.status_code == 204
     assert not models.ChatConversationAttachment.objects.filter(pk=attachment.pk).exists()
-    [record] = [r for r in caplog.records if r.name == "chat.views.attachments"]
+    [record] = [r for r in caplog.records if r.name == "chat.project_attachment_lifecycle"]
     assert record.msg["event"] == "rag_document_delete_failed"
     assert record.msg["rag_document_id"] == "123"
 

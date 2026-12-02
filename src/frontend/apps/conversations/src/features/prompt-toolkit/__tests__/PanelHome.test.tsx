@@ -12,6 +12,7 @@ const VIDEO = 'Presentation of Nestor, your coach for asking AI well';
 
 describe('<PanelHome />', () => {
   beforeEach(() => {
+    useTourStore.getState().stop();
     usePromptToolkitStore.setState({
       showHome: true,
       mode: 'learn',

@@ -173,7 +173,7 @@ def test_delete_project_succeeds_when_backend_fails(
     assert record.msg["collection_id"] == "42"
 
 
-def test_delete_project_cleans_up_companion_s3_blob(api_client):
+def test_delete_project_cleans_up_companion_s3_blob(api_client, django_capture_on_commit_callbacks):
     """Deleting a project drops the S3 blob of a markdown companion under its own key."""
     project = ChatProjectFactory()
     project_attachment = ChatProjectAttachmentFactory(
@@ -192,7 +192,10 @@ def test_delete_project_cleans_up_companion_s3_blob(api_client):
     )
     api_client.force_login(project.owner)
 
-    with mock.patch("chat.views.helpers.default_storage.delete") as storage_delete:
+    with (
+        mock.patch("chat.views.helpers.default_storage.delete") as storage_delete,
+        django_capture_on_commit_callbacks(execute=True),
+    ):
         response = api_client.delete(f"/api/v1.0/projects/{project.pk}/")
 
     assert response.status_code == status.HTTP_204_NO_CONTENT

@@ -1,14 +1,14 @@
 """Delete project attachment rows and clean up their storage."""
 
-import logging
-
 from django.conf import settings
 from django.db import transaction
 from django.utils.module_loading import import_string
 
+import structlog
+
 from chat.models import ChatConversationAttachment
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 
 def delete_project_attachment(attachment, *, defer_storage=False):
@@ -30,7 +30,11 @@ def delete_project_attachment(attachment, *, defer_storage=False):
                 )
                 backend.delete_document(rag_document_id)
             except Exception:  # pylint: disable=broad-except
-                logger.exception("Failed to delete RAG document %s", rag_document_id)
+                logger.exception(
+                    "rag_document_delete_failed",
+                    rag_document_id=rag_document_id,
+                    collection_id=collection_id,
+                )
         _bulk_delete_s3_blobs(keys)
 
     if defer_storage:
