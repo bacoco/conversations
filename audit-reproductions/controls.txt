@@ -1,0 +1,12 @@
+Browser controls on downstream frontend tree 1dcc46b61938143e40311f44c9a7aeff6f59d7e5
+{"presses":1,"observed":[{"title":"One local test conversation"}],"created":1,"pageErrors":[],"sidebarMatches":2}
+{"scenario":"new conversation","selectedModel":"Another model","errors":[]}
+{"scenario":"ordinary","fileActions":["POST replacement 201"],"files":["replacement/report.txt"],"visibleFile":1,"errors":[]}
+
+Kind script test-double controls
+dinum normal exit=0 executed=yes
+dinum empty-error exit=0 executed=no
+dinum partial exit=0 executed=yes
+nestor-after normal exit=0 executed=yes
+nestor-after empty-error exit=22 executed=no
+nestor-after partial exit=18 executed=no
