@@ -26,8 +26,10 @@ import { MoreActionsButton } from '@/features/chat/components/MoreActionsButton'
 import { SummarizationError } from '@/features/chat/components/SummarizationError';
 import { SummarizationProgress } from '@/features/chat/components/SummarizationProgress';
 import { ToolInvocationItem } from '@/features/chat/components/ToolInvocationItem';
+import { TruncatedResponseMessage } from '@/features/chat/components/TruncatedResponseMessage';
 import { getMessageCo2Impact } from '@/features/chat/utils/getMessageCo2Impact';
 import { getMessageText } from '@/features/chat/utils/getMessageText';
+import { isMessageInterrupted } from '@/features/chat/utils/isMessageInterrupted';
 
 import { ChatErrorType } from './ChatError';
 
@@ -42,6 +44,15 @@ const chatActionIconProps = {
   } as const,
   'aria-hidden': true,
 };
+
+type TruncationMetadata = { truncated?: boolean };
+
+// How long streaming text may stay unchanged before the answer says it is
+// still working.
+const TEXT_STALL_MS = 3000;
+
+const isMessageTruncated = (message: UIMessage): boolean =>
+  (message.metadata as TruncationMetadata | undefined)?.truncated === true;
 
 // Memoized blocks list to prevent parent re-renders from causing block remounts
 const BlocksList = React.memo(
@@ -188,7 +199,10 @@ const getStreamingToolLabel = (
     case 'summarize':
       return t('Summarizing...');
     case 'generate_presentation':
+    case 'update_presentation':
       return t('Generating the slides...');
+    case 'calculate':
+      return t('Calculating...');
     default:
       return t('Search...');
   }
@@ -202,6 +216,8 @@ export interface MessageItemProps {
   streamingMessageHeight: number | null;
   status: 'submitted' | 'streaming' | 'ready' | 'error';
   chatErrorType?: ChatErrorType;
+  /** True while the backend reports a turn still running for this conversation. */
+  isConversationStreaming?: boolean;
   onRetry?: () => void;
   conversationId: string | undefined;
   isSourceOpen: string | null;
@@ -218,6 +234,7 @@ const MessageItemComponent: React.FC<MessageItemProps> = ({
   streamingMessageHeight,
   status,
   chatErrorType,
+  isConversationStreaming = false,
   onRetry,
   conversationId,
   isSourceOpen,
@@ -261,6 +278,15 @@ const MessageItemComponent: React.FC<MessageItemProps> = ({
     (status === 'streaming' || status === 'submitted');
 
   const co2ImpactKg = getMessageCo2Impact(message);
+
+  // A stored checkpoint of a turn that never finished: the text stops where
+  // the stream was cut, so say so rather than let it read as a full answer.
+  // Unless the turn is merely running without us, in which case the text is
+  // not final and the conversation already says so above the composer. That
+  // turn only ever writes the last message: an earlier answer stays flagged.
+  const isInterrupted =
+    isMessageInterrupted(message) &&
+    !(isConversationStreaming && isLastMessage);
 
   const sourceParts = React.useMemo(
     () =>
@@ -324,6 +350,10 @@ const MessageItemComponent: React.FC<MessageItemProps> = ({
     [toolInvocationParts],
   );
 
+  const isTruncated = React.useMemo(() => {
+    return message.role === 'assistant' && isMessageTruncated(message);
+  }, [message]);
+
   const conversationSummarizeInvocation = React.useMemo(
     () =>
       [...toolInvocationParts]
@@ -353,15 +383,57 @@ const MessageItemComponent: React.FC<MessageItemProps> = ({
     [],
   );
 
-  // Once the summary lands, the turn keeps streaming with an empty bubble until
-  // the model emits its first answer token. Without this the progress bar just
-  // vanishes and nothing replaces it, which reads as a stall.
-  const showPostSummarizationLoader =
+  // v5 flips the status to 'streaming' on the first chunk that touches the
+  // message, which is often not visible text: reasoning (never rendered), a
+  // tool that has finished while the model reads its output, or an empty text
+  // part. The conversation-level "Thinking..." is gone by then, so the turn
+  // must say it is still working until text is the latest thing on screen.
+  // The same holds once the summary lands: the progress bar vanishes and
+  // nothing else replaces it.
+  const isWaitingForText = React.useMemo(() => {
+    const lastContentPart = [...message.parts]
+      .reverse()
+      .find(
+        (part) =>
+          part.type === 'text' ||
+          part.type === 'reasoning' ||
+          isToolUIPart(part),
+      );
+    return !(lastContentPart?.type === 'text' && lastContentPart.text.trim());
+  }, [message.parts]);
+
+  // A running tool shows its own loader, and so does the summary bar until it
+  // hides itself.
+  const hasToolLoader = toolInvocationParts.some(
+    (part) => part.state !== 'output-available',
+  );
+  const isSummarizationBarVisible =
+    !!conversationSummarizeInvocation && !isSummarizationBarHidden;
+
+  // Streaming text is its own progress signal, until it stops growing: a
+  // provider slowdown mid-answer otherwise reads as a frozen, finished reply.
+  // Holds the text the timer last fired on, so any new token clears it.
+  const [stalledText, setStalledText] = React.useState<string | null>(null);
+  const isStreamingText =
+    isCurrentlyStreaming && status === 'streaming' && !isWaitingForText;
+  React.useEffect(() => {
+    if (!isStreamingText) {
+      return;
+    }
+    const timeout = window.setTimeout(
+      () => setStalledText(textContent),
+      TEXT_STALL_MS,
+    );
+    return () => window.clearTimeout(timeout);
+  }, [isStreamingText, textContent]);
+  const isTextStalled = isStreamingText && stalledText === textContent;
+
+  const showThinkingLoader =
     isCurrentlyStreaming &&
     status === 'streaming' &&
-    isSummarizationBarHidden &&
-    !textContent &&
-    !activeToolInvocation;
+    (isWaitingForText || isTextStalled) &&
+    !hasToolLoader &&
+    !isSummarizationBarVisible;
 
   // Memoize the streaming content split to avoid recreating components in JSX
   const { completedBlocks, pending } = React.useMemo(() => {
@@ -405,6 +477,24 @@ const MessageItemComponent: React.FC<MessageItemProps> = ({
     onOpenSources(message.id);
   }, [onOpenSources, message.id]);
 
+  const copyButton = (
+    <Button
+      size="nano"
+      color="neutral"
+      variant="tertiary"
+      onClick={handleCopy}
+      aria-label={isCopied ? t('Copied') : t('Copy')}
+      icon={
+        isCopied ? (
+          <CheckmarkIcon {...chatActionIconProps} />
+        ) : (
+          <ClipboardIcon {...chatActionIconProps} />
+        )
+      }
+      className="c__button--neutral action-chat-button"
+    ></Button>
+  );
+
   return (
     <Box
       data-message-id={message.id}
@@ -427,6 +517,24 @@ const MessageItemComponent: React.FC<MessageItemProps> = ({
       <Box
         $display="block"
         $width={`${message.role === 'user' ? 'auto' : '100%'}`}
+        $css={
+          message.role === 'user'
+            ? `
+              /* The prompt's copy button shows only while the message is
+                 hovered or focused, on devices that can hover. */
+              @media (hover: hover) {
+                .user-message-actions {
+                  opacity: 0;
+                  transition: opacity 0.15s ease;
+                }
+                &:hover .user-message-actions,
+                &:focus-within .user-message-actions {
+                  opacity: 1;
+                }
+              }
+            `
+            : undefined
+        }
       >
         {attachments.length > 0 && (
           <Box>
@@ -443,34 +551,46 @@ const MessageItemComponent: React.FC<MessageItemProps> = ({
         >
           {/* Message content */}
           {textContent && (
-            <Box
-              ref={contentRef}
-              className="mainContent-chat"
-              data-testid={
-                message.role === 'assistant'
-                  ? 'assistant-message-content'
-                  : undefined
-              }
-            >
+            <>
+              {/* Kept outside the copied subtree so rich-text pastes don't
+                  include the accessibility label. */}
               <p className="sr-only">
                 {message.role === 'user'
                   ? t('You said: ')
                   : t('Assistant IA replied: ')}
               </p>
-              {message.role === 'user' ? (
-                <Text
-                  as="p"
-                  $css="white-space: pre-wrap; display: block;"
-                  $theme="greyscale"
-                  $variation="850"
-                >
-                  {textContent}
-                </Text>
-              ) : (
-                // Render completed blocks as markdown, pending block as plain text
-                <BlocksList blocks={completedBlocks} pending={pending} />
-              )}
-            </Box>
+              <Box
+                ref={contentRef}
+                className="mainContent-chat"
+                data-testid={
+                  message.role === 'assistant'
+                    ? 'assistant-message-content'
+                    : undefined
+                }
+              >
+                {message.role === 'user' ? (
+                  <Text
+                    as="p"
+                    $css="white-space: pre-wrap; display: block;"
+                    $theme="greyscale"
+                    $variation="850"
+                  >
+                    {/* Explicit <br> so line breaks survive rich-text copy:
+                        editors like Docs collapse newlines in pasted HTML
+                        and ignore the white-space style. */}
+                    {textContent.split('\n').map((line, index) => (
+                      <React.Fragment key={index}>
+                        {index > 0 && <br />}
+                        {line}
+                      </React.Fragment>
+                    ))}
+                  </Text>
+                ) : (
+                  // Render completed blocks as markdown, pending block as plain text
+                  <BlocksList blocks={completedBlocks} pending={pending} />
+                )}
+              </Box>
+            </>
           )}
 
           <Box $direction="column" $gap="2">
@@ -496,7 +616,7 @@ const MessageItemComponent: React.FC<MessageItemProps> = ({
                   />
                 </Box>
               )}
-            {showPostSummarizationLoader && (
+            {showThinkingLoader && (
               <Box
                 $direction="row"
                 $align="center"
@@ -556,7 +676,9 @@ const MessageItemComponent: React.FC<MessageItemProps> = ({
                 </Box>
               )}
             {toolInvocationParts.map((part, partIndex) =>
-              isLastAssistantMessage ? (
+              // Charts stay visible in older messages; other tool states only
+              // matter for the message being generated.
+              isLastAssistantMessage || getToolName(part) === 'query_table' ? (
                 <ToolInvocationItem
                   key={`tool-invocation-${partIndex}`}
                   toolInvocation={part}
@@ -567,9 +689,25 @@ const MessageItemComponent: React.FC<MessageItemProps> = ({
             )}
           </Box>
 
+          {isInterrupted && (
+            <Box $margin={{ top: 'tiny' }} data-testid="interrupted-answer">
+              <Text $theme="greyscale" $variation="600" $size="sm">
+                {t('This answer was interrupted and is incomplete.')}
+              </Text>
+            </Box>
+          )}
+
+          {isTruncated && <TruncatedResponseMessage />}
+
+          {/* A turn running without us writes the last message; until it
+              has one, the last assistant message is the previous answer. */}
           {message.role === 'assistant' &&
             hasAssistantOutput &&
-            !(isLastAssistantMessage && status === 'streaming') && (
+            !(
+              isLastAssistantMessage &&
+              (status === 'streaming' ||
+                (isConversationStreaming && isLastMessage))
+            ) && (
               <Box
                 $css="color: #222631; font-size: 12px;"
                 $direction="row"
@@ -579,21 +717,7 @@ const MessageItemComponent: React.FC<MessageItemProps> = ({
                 $margin={{ top: 'base' }}
               >
                 <Box $direction="row" $gap="4px">
-                  <Button
-                    size="nano"
-                    color="neutral"
-                    variant="tertiary"
-                    onClick={handleCopy}
-                    aria-label={isCopied ? t('Copied') : t('Copy')}
-                    icon={
-                      isCopied ? (
-                        <CheckmarkIcon {...chatActionIconProps} />
-                      ) : (
-                        <ClipboardIcon {...chatActionIconProps} />
-                      )
-                    }
-                    className="c__button--neutral action-chat-button"
-                  ></Button>
+                  {copyButton}
                   {docsBaseUrl &&
                     conversationId &&
                     message.id &&
@@ -640,6 +764,17 @@ const MessageItemComponent: React.FC<MessageItemProps> = ({
               </Box>
             )}
         </Box>
+        {message.role === 'user' && hasTextContent && (
+          <Box
+            className="user-message-actions"
+            $direction="row"
+            $justify="flex-end"
+            $margin={{ top: 'tiny' }}
+            $css="clear: both;"
+          >
+            {copyButton}
+          </Box>
+        )}
       </Box>
     </Box>
   );
@@ -693,6 +828,13 @@ const arePropsEqual = (
     return false;
   }
 
+  if (
+    isMessageInterrupted(prevProps.message) !==
+    isMessageInterrupted(nextProps.message)
+  ) {
+    return false;
+  }
+
   // Check parts changes (for streaming tool invocations and sources)
   const prevPartsLength = prevProps.message.parts.length;
   const nextPartsLength = nextProps.message.parts.length;
@@ -708,6 +850,14 @@ const arePropsEqual = (
   if (
     getSourcePartsCount(prevProps.message) !==
     getSourcePartsCount(nextProps.message)
+  ) {
+    return false;
+  }
+
+  // Check truncation metadata
+  if (
+    isMessageTruncated(prevProps.message) !==
+    isMessageTruncated(nextProps.message)
   ) {
     return false;
   }
@@ -747,6 +897,10 @@ const arePropsEqual = (
     return false;
   }
   if (prevProps.chatErrorType !== nextProps.chatErrorType) {
+    return false;
+  }
+
+  if (prevProps.isConversationStreaming !== nextProps.isConversationStreaming) {
     return false;
   }
   if (prevProps.onRetry !== nextProps.onRetry) {

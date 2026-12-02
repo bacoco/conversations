@@ -2,7 +2,7 @@
 import { CunninghamProvider } from '@gouvfr-lasuite/cunningham-react';
 import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { Suspense } from 'react';
+import { ComponentProps, Suspense } from 'react';
 
 import { ToastProvider } from '@/components/ToastProvider';
 import { stampImagesSkippedOnLatestUserMessage } from '@/features/chat/api/useChat';
@@ -29,10 +29,6 @@ vi.mock('../../utils/shiki', () => ({
 vi.mock('rehype-katex', () => ({ default: () => {} }));
 vi.mock('remark-gfm', () => ({ default: () => {} }));
 vi.mock('remark-math', () => ({ default: () => {} }));
-
-// lottie-web polls `document.readyState` on an interval once imported; if the
-// file ends first, the tick fires after jsdom teardown and fails the run.
-vi.mock('lottie-react', () => ({ Lottie: () => null }));
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -77,6 +73,12 @@ vi.mock('../SourceItemList', () => ({
 
 vi.mock('../ToolInvocationItem', () => ({
   ToolInvocationItem: () => <div data-testid="tool-invocation-item" />,
+}));
+
+vi.mock('../TruncatedResponseMessage', () => ({
+  TruncatedResponseMessage: () => (
+    <div data-testid="truncated-response-message" />
+  ),
 }));
 
 describe('splitIntoBlocks', () => {
@@ -490,6 +492,44 @@ describe('MessageItem', () => {
       ).not.toBeInTheDocument();
     });
 
+    it('does not render copy button while the turn runs without us', async () => {
+      // After a reload mid-answer the client only polls, so its own status
+      // reads "ready" while the backend is still producing the answer.
+      await act(async () => {
+        renderWithProviders(
+          <MessageItem
+            {...defaultProps}
+            status="ready"
+            isLastMessage={true}
+            isLastAssistantMessage={true}
+            isConversationStreaming={true}
+          />,
+        );
+      });
+
+      expect(
+        screen.queryByRole('button', { name: 'Copy' }),
+      ).not.toBeInTheDocument();
+    });
+
+    it('keeps the copy button on the previous answer while the turn runs without us', async () => {
+      // Reloaded before the model wrote anything: the question is the last
+      // message, and the last assistant message is the finished answer before it.
+      await act(async () => {
+        renderWithProviders(
+          <MessageItem
+            {...defaultProps}
+            status="ready"
+            isLastMessage={false}
+            isLastAssistantMessage={true}
+            isConversationStreaming={true}
+          />,
+        );
+      });
+
+      expect(screen.getByRole('button', { name: 'Copy' })).toBeInTheDocument();
+    });
+
     it('does not render the action bar before the answer has content', async () => {
       // v5 creates the assistant message as soon as the response starts, with
       // no parts yet. The bar used to render on that empty bubble, putting the
@@ -544,6 +584,34 @@ describe('MessageItem', () => {
       expect(screen.getByRole('button', { name: 'Copy' })).toBeInTheDocument();
     });
 
+    it('renders a copy button for user messages', async () => {
+      await act(async () => {
+        renderWithProviders(
+          <MessageItem
+            {...defaultProps}
+            message={{ ...defaultProps.message, role: 'user' }}
+          />,
+        );
+      });
+
+      expect(screen.getByRole('button', { name: 'Copy' })).toBeInTheDocument();
+    });
+
+    it('does not render a copy button for user messages without text', async () => {
+      await act(async () => {
+        renderWithProviders(
+          <MessageItem
+            {...defaultProps}
+            message={{ ...defaultProps.message, role: 'user', parts: [] }}
+          />,
+        );
+      });
+
+      expect(
+        screen.queryByRole('button', { name: 'Copy' }),
+      ).not.toBeInTheDocument();
+    });
+
     it('hides copy text on mobile', async () => {
       await act(async () => {
         renderWithProviders(<MessageItem {...defaultProps} isMobile={true} />);
@@ -571,6 +639,77 @@ describe('MessageItem', () => {
 
       expect(onCopyToClipboard).toHaveBeenCalledWith('Hello world');
     });
+
+    it('calls onCopyToClipboard with the prompt text when the user copy button is clicked', async () => {
+      const user = userEvent.setup();
+      const onCopyToClipboard = vi.fn();
+
+      await act(async () => {
+        renderWithProviders(
+          <MessageItem
+            {...defaultProps}
+            message={{ ...defaultProps.message, role: 'user' }}
+            onCopyToClipboard={onCopyToClipboard}
+          />,
+        );
+      });
+
+      await user.click(screen.getByRole('button', { name: 'Copy' }));
+
+      expect(onCopyToClipboard).toHaveBeenCalledWith('Hello world');
+    });
+
+    it('copies prompt HTML with line breaks and without the screen-reader label', async () => {
+      const user = userEvent.setup();
+      const writeMock = vi.fn().mockResolvedValue(undefined);
+      const captured: Record<string, Blob> = {};
+      const win = window as unknown as Record<string, unknown>;
+      const clipboardDescriptor = Object.getOwnPropertyDescriptor(
+        navigator,
+        'clipboard',
+      );
+
+      Object.defineProperty(navigator, 'clipboard', {
+        value: { write: writeMock },
+        configurable: true,
+      });
+      win['ClipboardItem'] = class {
+        constructor(data: Record<string, Blob>) {
+          Object.assign(captured, data);
+        }
+      };
+
+      try {
+        await act(async () => {
+          renderWithProviders(
+            <MessageItem
+              {...defaultProps}
+              message={{
+                ...defaultProps.message,
+                role: 'user',
+                parts: [{ type: 'text' as const, text: 'Hello\n\nworld' }],
+              }}
+              onCopyToClipboard={vi.fn()}
+            />,
+          );
+        });
+
+        await user.click(screen.getByRole('button', { name: 'Copy' }));
+
+        expect(writeMock).toHaveBeenCalledTimes(1);
+        expect(await captured['text/plain']?.text()).toBe('Hello\n\nworld');
+        const html = await captured['text/html']?.text();
+        expect(html).toContain('Hello<br><br>world');
+        expect(html).not.toContain('You said');
+      } finally {
+        if (clipboardDescriptor) {
+          Object.defineProperty(navigator, 'clipboard', clipboardDescriptor);
+        } else {
+          delete (navigator as unknown as Record<string, unknown>)['clipboard'];
+        }
+        delete win['ClipboardItem'];
+      }
+    });
   });
 
   describe('streaming state', () => {
@@ -597,6 +736,153 @@ describe('MessageItem', () => {
       expect(
         screen.getByTestId('assistant-message-content'),
       ).toBeInTheDocument();
+    });
+  });
+
+  describe('thinking loader', () => {
+    const FINISHED_SEARCH = {
+      type: 'tool-web_search' as const,
+      toolCallId: 'call-1',
+      state: 'output-available' as const,
+      input: {},
+      output: {},
+    };
+
+    const renderStreaming = async (
+      parts: unknown[],
+      overrides: Partial<ComponentProps<typeof MessageItem>> = {},
+    ) => {
+      await act(async () => {
+        renderWithProviders(
+          <MessageItem
+            {...defaultProps}
+            message={{
+              ...defaultProps.message,
+              parts: parts as typeof defaultProps.message.parts,
+            }}
+            status="streaming"
+            isLastAssistantMessage={true}
+            {...overrides}
+          />,
+        );
+      });
+    };
+
+    it.each([
+      ['no part yet', [{ type: 'step-start' }]],
+      ['an empty text part', [{ type: 'text', text: '' }]],
+      ['reasoning only', [{ type: 'reasoning', text: 'Let me think' }]],
+      ['a finished tool, no text yet', [FINISHED_SEARCH]],
+      [
+        'text, then a finished tool',
+        [
+          { type: 'text', text: 'Let me search.' },
+          FINISHED_SEARCH,
+          { type: 'step-start' },
+        ],
+      ],
+    ])('shows while streaming %s', async (_label, parts) => {
+      await renderStreaming(parts);
+
+      expect(screen.getByText('Thinking...')).toBeInTheDocument();
+    });
+
+    it('hides once text is the latest content', async () => {
+      await renderStreaming([
+        FINISHED_SEARCH,
+        { type: 'text', text: 'Here is the answer' },
+        { type: 'source-url', sourceId: 's1', url: 'https://example.org' },
+      ]);
+
+      expect(screen.queryByText('Thinking...')).not.toBeInTheDocument();
+    });
+
+    it('leaves a running tool to its own loader', async () => {
+      await renderStreaming([
+        { ...FINISHED_SEARCH, state: 'input-available', output: undefined },
+      ]);
+
+      expect(screen.queryByText('Thinking...')).not.toBeInTheDocument();
+    });
+
+    it('leaves the submitted phase to the conversation loader', async () => {
+      await renderStreaming([], { status: 'submitted' });
+
+      expect(screen.queryByText('Thinking...')).not.toBeInTheDocument();
+    });
+
+    it('does not show on an earlier answer', async () => {
+      await renderStreaming([FINISHED_SEARCH], {
+        isLastAssistantMessage: false,
+      });
+
+      expect(screen.queryByText('Thinking...')).not.toBeInTheDocument();
+    });
+
+    describe('when the text stops growing', () => {
+      const streamingText = (
+        text: string,
+        status: 'streaming' | 'ready' = 'streaming',
+      ) =>
+        withProviders(
+          <MessageItem
+            {...defaultProps}
+            message={{
+              ...defaultProps.message,
+              parts: [{ type: 'text' as const, text }],
+            }}
+            status={status}
+            isLastAssistantMessage={true}
+          />,
+        );
+
+      beforeEach(() => {
+        vi.useFakeTimers();
+      });
+
+      afterEach(() => {
+        vi.useRealTimers();
+      });
+
+      it('shows once the text has not changed for a while', () => {
+        render(streamingText('The answer so far'));
+
+        act(() => {
+          vi.advanceTimersByTime(2999);
+        });
+        expect(screen.queryByText('Thinking...')).not.toBeInTheDocument();
+
+        act(() => {
+          vi.advanceTimersByTime(1);
+        });
+        expect(screen.getByText('Thinking...')).toBeInTheDocument();
+      });
+
+      it('hides as soon as a new token arrives, and waits again', () => {
+        const { rerender } = render(streamingText('The answer so far'));
+        act(() => {
+          vi.advanceTimersByTime(3000);
+        });
+        expect(screen.getByText('Thinking...')).toBeInTheDocument();
+
+        rerender(streamingText('The answer so far, and more'));
+        expect(screen.queryByText('Thinking...')).not.toBeInTheDocument();
+
+        act(() => {
+          vi.advanceTimersByTime(3000);
+        });
+        expect(screen.getByText('Thinking...')).toBeInTheDocument();
+      });
+
+      it('does not show once the answer is complete', () => {
+        const { rerender } = render(streamingText('The full answer'));
+        rerender(streamingText('The full answer', 'ready'));
+
+        act(() => {
+          vi.advanceTimersByTime(3000);
+        });
+        expect(screen.queryByText('Thinking...')).not.toBeInTheDocument();
+      });
     });
   });
 
@@ -697,6 +983,72 @@ describe('MessageItem', () => {
 
       expect(
         screen.queryByTestId('message-energy-indicator'),
+      ).not.toBeInTheDocument();
+    });
+  });
+
+  describe('interrupted answers', () => {
+    it('flags an answer the backend stored as interrupted', async () => {
+      await act(async () => {
+        renderWithProviders(
+          <MessageItem
+            {...defaultProps}
+            message={{
+              ...defaultProps.message,
+              metadata: { interrupted: true },
+            }}
+          />,
+        );
+      });
+
+      expect(screen.getByTestId('interrupted-answer')).toBeInTheDocument();
+    });
+
+    it('does not flag the answer a turn running without us is still writing', async () => {
+      await act(async () => {
+        renderWithProviders(
+          <MessageItem
+            {...defaultProps}
+            message={{
+              ...defaultProps.message,
+              metadata: { interrupted: true },
+            }}
+            isLastMessage={true}
+            isConversationStreaming={true}
+          />,
+        );
+      });
+
+      expect(
+        screen.queryByTestId('interrupted-answer'),
+      ).not.toBeInTheDocument();
+    });
+
+    it('keeps flagging an earlier answer while a turn runs without us', async () => {
+      await act(async () => {
+        renderWithProviders(
+          <MessageItem
+            {...defaultProps}
+            message={{
+              ...defaultProps.message,
+              metadata: { interrupted: true },
+            }}
+            isLastMessage={false}
+            isConversationStreaming={true}
+          />,
+        );
+      });
+
+      expect(screen.getByTestId('interrupted-answer')).toBeInTheDocument();
+    });
+
+    it('leaves a completed answer unflagged', async () => {
+      await act(async () => {
+        renderWithProviders(<MessageItem {...defaultProps} />);
+      });
+
+      expect(
+        screen.queryByTestId('interrupted-answer'),
       ).not.toBeInTheDocument();
     });
   });
@@ -929,5 +1281,72 @@ describe('MessageItem', () => {
         screen.queryByTestId('summarization-error'),
       ).not.toBeInTheDocument();
     });
+  });
+});
+
+describe('truncated response metadata', () => {
+  const baseProps = {
+    isLastMessage: true,
+    isLastAssistantMessage: true,
+    isFirstConversationMessage: false,
+    streamingMessageHeight: null,
+    status: 'ready' as const,
+    conversationId: 'conv-1',
+    isSourceOpen: null,
+    isMobile: false,
+    onCopyToClipboard: vi.fn(),
+    onOpenSources: vi.fn(),
+    getMetadata: vi.fn(),
+  };
+
+  const renderMessage = (
+    message: Parameters<typeof MessageItem>[0]['message'],
+  ) =>
+    render(
+      <CunninghamProvider>
+        <Suspense fallback={null}>
+          <ToastProvider>
+            <MessageItem message={message} {...baseProps} />
+          </ToastProvider>
+        </Suspense>
+      </CunninghamProvider>,
+    );
+
+  it('renders TruncatedResponseMessage when metadata has truncated:true', () => {
+    renderMessage({
+      id: 'msg-1',
+      role: 'assistant' as const,
+      metadata: { truncated: true },
+      parts: [],
+    });
+
+    expect(
+      screen.getByTestId('truncated-response-message'),
+    ).toBeInTheDocument();
+  });
+
+  it('does not render TruncatedResponseMessage when metadata is absent', () => {
+    renderMessage({
+      id: 'msg-1',
+      role: 'assistant' as const,
+      parts: [],
+    });
+
+    expect(
+      screen.queryByTestId('truncated-response-message'),
+    ).not.toBeInTheDocument();
+  });
+
+  it('does not render TruncatedResponseMessage when metadata lacks truncated:true', () => {
+    renderMessage({
+      id: 'msg-1',
+      role: 'assistant' as const,
+      metadata: { co2_impact: 0.001 },
+      parts: [],
+    });
+
+    expect(
+      screen.queryByTestId('truncated-response-message'),
+    ).not.toBeInTheDocument();
   });
 });

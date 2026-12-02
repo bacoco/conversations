@@ -16,7 +16,7 @@ from core.file_upload.enums import AttachmentStatus, FileUploadMode
 from core.file_upload.mime_types import resolve_markdown_content_type
 from core.file_upload.utils import generate_upload_policy
 
-from chat import models
+from chat import models, stream_chunks
 from chat.ai_sdk_types import UIMessage
 from chat.constants import IMAGE_MIME_PREFIX
 
@@ -67,8 +67,8 @@ class ChatConversationSerializer(serializers.ModelSerializer):
         model_config = settings.LLM_CONFIGURATIONS.get(obj.model_hrid)
         if not model_config or model_config.supports_image:
             return False
-        # Project side: list/retrieve views pre-compute this via an EXISTS
-        # annotation to avoid an N+1; fall back to a per-row query otherwise.
+        # Project side: the retrieve view pre-computes this via an EXISTS
+        # annotation; fall back to a per-row query otherwise.
         if obj.project_id is not None:
             cached = getattr(obj, "_has_project_image", None)
             has_project_image = (
@@ -83,9 +83,9 @@ class ChatConversationSerializer(serializers.ModelSerializer):
             if has_project_image:
                 return True
         # History side: short-circuit on the first image found in the messages.
-        # Local import: the client module pulls heavy LLM deps we don't want at
+        # Local import: the turn modules pull heavy LLM deps we don't want at
         # serializer import time.
-        from chat.clients.pydantic_ai import (  # noqa: PLC0415 # pylint: disable=import-outside-toplevel
+        from chat.turn.prompt import (  # noqa: PLC0415 # pylint: disable=import-outside-toplevel
             iter_image_attachments,
         )
 
@@ -363,9 +363,71 @@ class ChatConversationRetrieveSerializer(ChatConversationSerializer):
     tests), but a single conversation retrieval nests it so the client can read
     project.id/title/icon - matching the search endpoint and the frontend
     contract (e.g. the project indexing banner needs the conversation's project).
+
+    It also reads the chunks of a turn that has not landed, which is why the
+    two fields below exist only here: a turn in flight, or one cut short, is
+    something you see when you open a conversation, not something the list
+    needs to know.
     """
 
     project = ChatProjectNestedSerializer(read_only=True)
+    messages = serializers.SerializerMethodField(
+        help_text=(
+            "The stored messages, followed by the turn a chunk trail describes when one has"
+            " not landed yet: an answer still being generated, or one an interruption cut"
+            " short. The trailing answer carries `metadata.interrupted`."
+        ),
+    )
+    is_streaming = serializers.SerializerMethodField(
+        help_text=(
+            "True while chunks are still arriving for this conversation. A client that left"
+            " mid-answer comes back to a trail that looks the same either way; this says"
+            " whether the answer is still coming, so the frontend can wait for it rather"
+            " than call it lost."
+        ),
+    )
+
+    class Meta(ChatConversationSerializer.Meta):  # pylint: disable=missing-class-docstring
+        fields = ChatConversationSerializer.Meta.fields + ["is_streaming"]
+        read_only_fields = ChatConversationSerializer.Meta.read_only_fields + ["is_streaming"]
+
+    @staticmethod
+    def _chunks(obj):
+        """The conversation's leftover chunks, read once per conversation.
+
+        Cached on the instance rather than re-queried: both fields below want
+        the same rows, and a retrieve serializes one conversation.
+        """
+        if not hasattr(obj, "cached_stream_chunks"):
+            obj.cached_stream_chunks = list(obj.stream_chunks.all())
+            stream_chunks.describe(obj, obj.cached_stream_chunks)
+        return obj.cached_stream_chunks
+
+    @extend_schema_field(SchemaField(schema=list[UIMessage]))
+    def get_messages(self, obj):
+        """Stored messages, plus the turn the chunks describe if one is pending."""
+        messages = list(obj.messages)
+        messages.extend(stream_chunks.interrupted_messages(self._chunks(obj)))
+        return [message.model_dump(mode="json") for message in messages]
+
+    @extend_schema_field(serializers.BooleanField)
+    def get_is_streaming(self, obj) -> bool:
+        """True while a turn keeps appending chunks for this conversation."""
+        return stream_chunks.is_live(self._chunks(obj))
+
+
+class ChatConversationListSerializer(serializers.ModelSerializer):
+    """Default list: the fields the sidebar shows, without the message history.
+
+    Leaving `messages` and `images_skipped` out lets the view skip loading the
+    large JSON columns of every listed conversation; a client reads both from
+    the retrieve endpoint when it opens a conversation.
+    """
+
+    class Meta:  # pylint: disable=missing-class-docstring
+        model = models.ChatConversation
+        fields = ["id", "title", "created_at", "updated_at", "project"]
+        read_only_fields = ["id", "title", "created_at", "updated_at", "project"]
 
 
 class ChatConversationSearchSerializer(serializers.ModelSerializer):
@@ -443,7 +505,7 @@ class ModelHealthResponseSerializer(serializers.Serializer):  # pylint: disable=
 class AssistantHealthBannerSerializer(serializers.Serializer):  # pylint: disable=abstract-method
     """Single health banner item."""
 
-    level = serializers.ChoiceField(choices=["warning", "alert"])
+    level = serializers.ChoiceField(choices=["info", "warning", "alert"])
     title = serializers.CharField()
     content = serializers.CharField()
 

@@ -1,6 +1,5 @@
 """Attachment viewsets scoped to chat conversations and projects."""
 
-import logging
 from datetime import timedelta
 from functools import partial
 from uuid import uuid4
@@ -14,6 +13,7 @@ from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
 import magic
+import structlog
 from lasuite.malware_detection import malware_detection
 from rest_framework import decorators, mixins, permissions, status, viewsets
 from rest_framework.exceptions import ValidationError
@@ -23,6 +23,7 @@ from core.analytics import capture_event
 from core.api.viewsets import SerializerPerActionMixin
 from core.file_upload import enums
 from core.file_upload.enums import AttachmentStatus
+from core.file_upload.mime_types import resolve_csv_content_type
 from core.file_upload.mixins import AttachmentMixin
 from core.file_upload.serializers import FileUploadSerializer
 
@@ -33,7 +34,7 @@ from chat.project_attachment_lifecycle import delete_project_attachment
 from chat.tasks import index_project_attachment_task
 from chat.views.helpers import _bulk_delete_s3_blobs
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 
 class BaseAttachmentViewSet(
@@ -131,6 +132,8 @@ class BaseAttachmentViewSet(
         with default_storage.open(attachment.key, "rb") as file:
             mimetype = mime_detector.from_buffer(file.read(2048))
             size = file.size
+        # libmagic cannot tell most CSV files from plain text: trust the .csv name.
+        mimetype = resolve_csv_content_type(attachment.file_name, mimetype)
 
         original_type = attachment.content_type
         original_size = attachment.size
@@ -215,10 +218,10 @@ class BaseAttachmentViewSet(
 
         try:
             stored_path = default_storage.save(key, file_obj)
-            logger.info("File uploaded to S3: %s", stored_path)
+            logger.info("attachment_uploaded_to_s3", key=stored_path)
         except Exception:  # pylint: disable=broad-except
             logger.exception(
-                "Failed to upload file to S3 for %s %s", self.holder_field, self._holder_pk
+                "attachment_s3_upload_failed", holder=self.holder_field, holder_id=self._holder_pk
             )
             return Response(
                 {"detail": "Failed to upload file to storage"},

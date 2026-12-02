@@ -33,7 +33,7 @@ Documents attached to messages go through several stages:
 1. **Upload** : Files are uploaded to object storage with keys
    like `{conversation_pk}/attachments/{filename}`. URLs use `/media-key/` prefix.
 
-2. **Extraction** (`_prepare_prompt`): Documents are extracted from the UIMessage
+2. **Extraction** (`chat.turn.prompt.split_prompt`): Documents are extracted from the UIMessage
    and separated from images. Audio/video attachments are rejected.
 
 3. **Parsing** (`_handle_input_documents` → `_parse_input_documents`):
@@ -62,10 +62,10 @@ Events flow through several layers:
         ↓
     stream_data (sync wrapper)
 
-The `StreamingState` dataclass tracks mutable state across the streaming process:
+`chat.turn.event_mapper.TurnEventMapper` maps the agent's nodes to v4 events.
+Its `StreamingState` tracks mutable state across the streaming process:
 - `tool_is_streaming`: Prevents duplicate tool call events when streaming deltas
 - `ui_sources`: Collects source citations from tool results
-- `model_response_message_id`: Links the response to Langfuse traces
 
 ## Stop Mechanism
 
@@ -79,12 +79,10 @@ import dataclasses
 import functools
 import hashlib
 import json
-import logging
-import os
 import time
 import uuid
-from contextlib import AsyncExitStack, ExitStack, asynccontextmanager
-from typing import AsyncGenerator, Dict, List, Optional, Tuple, Union
+from contextlib import AsyncExitStack, ExitStack, asynccontextmanager, suppress
+from typing import AsyncGenerator, List, Optional
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
@@ -94,43 +92,33 @@ from django.db.models import Q
 from django.utils.module_loading import import_string
 from django.utils.translation import gettext_lazy as _
 
+import structlog
 from asgiref.sync import sync_to_async
 from celery.exceptions import TimeoutError as CeleryTimeoutError
 from langfuse import get_client, propagate_attributes
-from pydantic_ai import Agent, InstrumentationSettings, RunContext, RunUsage
-from pydantic_ai.capabilities import Instrumentation, ProcessHistory
-from pydantic_ai.exceptions import ModelAPIError, ModelHTTPError
+from pydantic_ai import InstrumentationSettings, RunContext
+from pydantic_ai.capabilities import Hooks, Instrumentation, ProcessHistory
+from pydantic_ai.exceptions import ModelAPIError, ModelHTTPError, UnexpectedModelBehavior
 from pydantic_ai.messages import (
     BinaryContent,
     DocumentUrl,
-    FunctionToolCallEvent,
-    FunctionToolResultEvent,
-    ImageUrl,
+    FinishReason,
     ModelMessage,
-    ModelMessagesTypeAdapter,
     ModelRequest,
     ModelResponse,
-    PartDeltaEvent,
-    PartStartEvent,
-    RetryPromptPart,
     TextPart,
-    TextPartDelta,
-    ThinkingPart,
-    ThinkingPartDelta,
-    ToolCallPart,
-    ToolCallPartDelta,
     ToolReturn,
-    ToolReturnPart,
-    UserPromptPart,
 )
-from pydantic_ai.models import Model, infer_model_profile
+from pydantic_ai.settings import ModelSettings
 
+from core import instrumentation
 from core.analytics import acapture_event
 from core.feature_flags.helpers import is_feature_enabled
+from core.log_fields import safe_error_fields
 
 from chat import models
-from chat.agent_rag.indexing import write_markdown_companion
-from chat.agents.conversation import ConversationAgent, TitleGenerationAgent
+from chat.agents.base import get_max_output_tokens
+from chat.agents.conversation import ConversationAgent
 from chat.agents.history_processors import (
     SUMMARY_SYSTEM_PREFIX,
     SummarizationRequiredError,
@@ -139,15 +127,7 @@ from chat.agents.history_processors import (
     safe_clean_tool_history,
     should_generate_conversation_summary,
 )
-from chat.agents.local_media_url_processors import (
-    build_project_image_urls,
-    local_media_key,
-    project_has_image_attachments,
-    update_history_local_urls,
-    update_local_urls,
-)
 from chat.ai_sdk_types import (
-    FileUIPart,
     SourceUrlUIPart,
     UIMessage,
 )
@@ -159,24 +139,29 @@ from chat.clients.error_classification import (
     resolve_rag_error_code,
 )
 from chat.clients.exceptions import StreamCancelException
-from chat.clients.pydantic_ui_message_converter import (
-    model_message_to_ui_message,
-    ui_message_to_user_content,
-)
 from chat.clients.schema import (
     ContextDeps,
     DocumentParsingResult,
     ImagePostRunActions,
     PreparedHistory,
-    StreamingState,
 )
+from chat.connectors.runtime import enter_mcp_toolsets
 from chat.constants import (
     ACCESS_FULL_CONTEXT,
     HISTORY_SUMMARY_CLAIM_DEAD_GRACE_SECONDS,
     HISTORY_SUMMARY_POLL_INTERVAL_SECONDS,
     IMAGE_MIME_PREFIX,
+    MARKDOWN_MIME_TYPE,
     SUMMARIZATION_ENQUEUE_CLAIM_GRACE_SECONDS,
+    TABULAR_MIME_TYPES,
     TEXT_MIME_PREFIX,
+)
+from chat.docs_client import docs_document_url, extract_docs_document_ids
+from chat.docs_snapshots import (
+    delete_replaced_snapshots,
+    discard_snapshots,
+    limit_docs_links,
+    store_docs_snapshots,
 )
 from chat.document_context_builder import (
     DocumentsListing,
@@ -185,23 +170,46 @@ from chat.document_context_builder import (
 )
 from chat.enums import CollectionIndexState
 from chat.llm_configuration import get_model_configuration
-from chat.mcp_servers import DataGouvConnector, enter_mcp_toolsets
-from chat.rate_limiting import record_and_compute_cooldown
-from chat.tasks import parse_and_store_conversation_document_task, summarize_conversation_history
+from chat.mcp_servers import DataGouvConnector
+from chat.rate_limiting import get_cooldown_remaining
+from chat.stream_chunks import persist as persist_leftover_chunks
+from chat.tasks import index_conversation_document_task, summarize_conversation_history
+from chat.tools.calculate import calculate_expression
 from chat.tools.descriptions import (
+    CALCULATE_SYSTEM_PROMPT,
+    CALCULATE_TOOL_DESCRIPTION,
+    DESCRIBE_TABLES_TOOL_DESCRIPTION,
     DOCUMENT_SUMMARIZE_PROJECT_TOOL_DESCRIPTION,
     DOCUMENT_SUMMARIZE_SYSTEM_PROMPT,
     DOCUMENT_SUMMARIZE_TOOL_DESCRIPTION,
     GENERATE_PRESENTATION_TOOL_DESCRIPTION,
+    QUERY_TABLE_TOOL_DESCRIPTION,
     SELF_DOCUMENTATION_SYSTEM_PROMPT,
     SELF_DOCUMENTATION_TOOL_DESCRIPTION,
+    TABULAR_SYSTEM_PROMPT,
+    UPDATE_PRESENTATION_TOOL_DESCRIPTION,
     WEB_SEARCH_TOOL_DESCRIPTION,
 )
 from chat.tools.document_generic_search_rag import add_document_rag_search_tool_from_setting
 from chat.tools.document_search_rag import add_document_rag_search_tool
 from chat.tools.document_summarize import document_summarize, document_summarize_project
-from chat.tools.generate_presentation import generate_presentation
+from chat.tools.generate_presentation import generate_presentation, update_presentation
 from chat.tools.self_documentation import build_self_documentation_payload
+from chat.tools.tabular import describe_tables, query_table
+from chat.tools.utils import soft_fail_last_invalid_tool_call
+from chat.turn.event_mapper import TurnEventMapper, connector_unavailable_notice
+from chat.turn.persistence import (
+    generate_title_if_needed,
+    prepare_update_conversation,
+    truncation_annotation,
+)
+from chat.turn.prompt import (
+    TurnInputs,
+    append_filler_after_dangling_request,
+    prepare_turn_inputs,
+)
+from chat.turn.trail import TurnTrail
+from chat.turn.usage import AgentUsage, TokenMeter
 from chat.vercel_ai_sdk.core import events_v4, events_v5
 from chat.vercel_ai_sdk.encoder import CURRENT_EVENT_ENCODER_VERSION, EventEncoder
 from chat.vercel_ai_sdk.encoder.encoder import DONE_FRAME
@@ -210,112 +218,67 @@ from chat.vercel_ai_sdk.encoder.v4_to_v5 import V4ToV5Translator
 # Keep at the top of the file to avoid mocking issues
 document_store_backend = import_string(settings.RAG_DOCUMENT_SEARCH_BACKEND)
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
+
+# Every line tracing one turn goes to this logger rather than the module's, so
+# following a cycle is one filter (`chat.turn`) across the four modules that
+# take part in it, and its level can be raised or lowered on its own.
+turn_logger = structlog.get_logger("chat.turn")
 
 User = get_user_model()
 
 CACHE_TIMEOUT = 30 * 60  # 30 minutes timeout
 DOCUMENT_URL_PREFIX = "/media-key/"
 
-# Stream-protocol contract with the frontend. Mirrored in
-# ``useChat.tsx`` (``IMAGES_SKIPPED_EVENT_TYPE`` /
-# ``IMAGE_SKIP_REASON_TEXT_ONLY``). Keep both sides in sync when adding new
-# reasons or events.
-IMAGES_SKIPPED_EVENT_TYPE = "images_skipped"
-IMAGE_SKIP_REASON_TEXT_ONLY = "model_text_only"
 
-# Stream-protocol contract with the frontend. Mirrored in `useChat.tsx`
-# (CONNECTOR_UNAVAILABLE_EVENT_TYPE). Keep both sides in sync.
-CONNECTOR_UNAVAILABLE_EVENT_TYPE = "connector_unavailable"
-
-
-def _connector_unavailable_notice() -> events_v4.DataPart:
-    """The chat notice for a forced connector this turn could not use."""
-    return events_v4.DataPart(
-        data=[
-            {
-                "type": CONNECTOR_UNAVAILABLE_EVENT_TYPE,
-                "kind": "chat_notice",
-                "connector_id": DataGouvConnector.connector_id,
-            }
-        ]
+def _is_error_finish(event) -> bool:
+    """True for the finish frame a phase ends on when it has failed."""
+    return (
+        isinstance(event, events_v4.FinishMessagePart)
+        and event.finish_reason == events_v4.FinishReason.ERROR
     )
 
 
-def _strip_thinking_parts(history: list[ModelMessage]) -> list[ModelMessage]:
-    """Remove ThinkingPart from ModelResponse history for models that don't support it.
+# The finish_reason pydantic-ai reports when generation was cut off by the output
+# token limit (one of the pydantic_ai.messages.FinishReason literal values).
+LENGTH_FINISH_REASON: FinishReason = "length"
 
-    Some models (e.g. mistral-medium) reject requests when previous assistant
-    messages contain ThinkingPart. This strips those parts before the history
-    is passed to the agent.
 
-    Only called when the current model's pydantic-ai ModelProfile.supports_thinking is False.
-    (no thinking_tags and no openai_supports_encrypted_reasoning_content).
+def _keep_truncated_text(messages: list[ModelMessage]) -> list[ModelMessage]:
+    """Strip the response cut off at the token limit down to the text it wrote.
+
+    Its tool calls never ran (one has incomplete arguments) and a thinking-only
+    response carries nothing to show. Sending either back in the next turn's
+    history would leave a tool call without its return, or an empty assistant
+    message, both of which providers reject. Dropped entirely when no text is left.
+    Pydantic AI may leave an empty request after it, from the retry it gave up on.
     """
-    has_thinking = any(
-        isinstance(p, ThinkingPart)
-        for msg in history
-        if isinstance(msg, ModelResponse)
-        for p in msg.parts
-    )
-    if not has_thinking:
-        return history
-
-    result = []
-    for original_message in history:
-        message = original_message
-        if isinstance(message, ModelResponse) and any(
-            isinstance(p, ThinkingPart) for p in message.parts
-        ):
-            message = dataclasses.replace(
-                message, parts=[p for p in message.parts if not isinstance(p, ThinkingPart)]
-            )
-        result.append(message)
-    return result
-
-
-def iter_image_attachments(messages: list[UIMessage]):
-    """Yield each image-like file part across the given messages.
-
-    Single source of truth for the "is this attachment an image?" predicate
-    used by readers (``list_images``) and writers (``_mark_image_attachments_skipped``).
-    """
-    for message in messages:
-        for part in message.parts or []:
-            if isinstance(part, FileUIPart) and (part.mediaType or "").startswith(
-                IMAGE_MIME_PREFIX
-            ):
-                yield part
-
-
-def list_images(messages: list[UIMessage]) -> list[str]:
-    """Return names of every image attachment across the message history."""
-    return [part.filename for part in iter_image_attachments(messages) if part.filename]
-
-
-def _extract_co2_from_usage(usage: RunUsage) -> float:
-    """Extract the CO2 impact from a RunUsage object.
-
-    Reads `co2_impact_factor_20` from usage.details (set by AlbertOpenAIStreamedResponse),
-    reverting the 10^20 integer scaling back to a float in kgCO2eq.
-    Non-Albert providers always return 0 (details key absent).
-    """
-    co2_impact_scale = 10**20
-    if usage_details := usage.details:
-        return usage_details.get("co2_impact_factor_20", 0) / co2_impact_scale
-    return 0
+    while messages and isinstance(messages[-1], ModelRequest) and not messages[-1].parts:
+        messages = messages[:-1]
+    *_earlier, _truncated = messages
+    if not isinstance(_truncated, ModelResponse):
+        return messages
+    _text_parts = [part for part in _truncated.parts if isinstance(part, TextPart) and part.content]
+    if not _text_parts:
+        return _earlier
+    return [*_earlier, dataclasses.replace(_truncated, parts=_text_parts)]
 
 
 class AIAgentService:  # pylint: disable=too-many-instance-attributes
     """Service class for AI-related operations (Pydantic-AI edition)."""
 
-    def __init__(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+    # Finish reason of the last model response, recorded by the truncation hook.
+    _last_finish_reason: FinishReason | None = None
+
+    def __init__(  # pylint: disable=too-many-arguments,too-many-positional-arguments  # noqa: PLR0913
         self,
         conversation: models.ChatConversation,
         user,
         session=None,
         model_hrid=None,
         language=None,
+        *,
+        trace_id=None,
     ):
         """
         Initialize the AI agent service.
@@ -323,6 +286,7 @@ class AIAgentService:  # pylint: disable=too-many-instance-attributes
         Args:
             conversation: The chat conversation instance
             user: The authenticated user instance, only used for dynamic feature flags
+            trace_id: The Langfuse trace id of the turn, Langfuse generates one if None
         """
         self.conversation = conversation
         self._incoming_message_id: str | None = None
@@ -331,14 +295,16 @@ class AIAgentService:  # pylint: disable=too-many-instance-attributes
         self.model_configuration = get_model_configuration(self.model_hrid)
         self.language = language  # might be None
         self._last_stop_check = 0
-        # Events queued during _prepare_agent_run for _run_agent to yield before
-        # the model is actually called (e.g. images-skipped notices). The list is
-        # cleared at the start of every stream via _clean.
-        self._pre_stream_events: List[dict] = []
+        self._turn_started_at = 0.0
+        # Per-turn chunk state, replaced by _clean at the start of every stream.
+        self._trail = TurnTrail(conversation, log=self._turn_log)
+        # Docs documents read before the run: sources no tool result reports.
+        self._docs_link_sources: List[SourceUrlUIPart] = []
 
         self._langfuse_available = settings.LANGFUSE_ENABLED
         self._store_analytics = self._langfuse_available and user.allow_conversation_analytics
         self._langfuse_span = None
+        self._trace_id = trace_id
         self.event_encoder = EventEncoder(CURRENT_EVENT_ENCODER_VERSION)
         # Id of the assistant message of the current stream, announced to the
         # client in the `start` frame and persisted with the message. Set per
@@ -349,13 +315,7 @@ class AIAgentService:  # pylint: disable=too-many-instance-attributes
         if (streaming := self.model_configuration.supports_streaming) is not None:
             self._support_streaming = streaming
 
-        # Feature flags
-        self._is_document_upload_enabled = is_feature_enabled(self.user, "document_upload")
-        self._is_web_search_enabled = is_feature_enabled(self.user, "web_search")
-        self._is_presentation_generation_enabled = is_feature_enabled(
-            self.user, "presentation_generation"
-        )
-        self._is_smart_search_enabled = user.allow_smart_web_search
+        self._init_feature_flags()
         self._datagouv = DataGouvConnector.for_user(self.user, conversation.pk)
         self._fake_streaming_delay = settings.FAKE_STREAMING_DELAY
 
@@ -368,6 +328,7 @@ class AIAgentService:  # pylint: disable=too-many-instance-attributes
         )
         self._web_search_tool_registered = False
         self._self_documentation_tool_registered = False
+        self._calculator_tool_registered = False
         self._history_summary = conversation.history_summary.strip() or None
         self._history_summary_checkpoint = max(conversation.history_summary_checkpoint, 0)
         self._presentation_tool_registered = False
@@ -391,9 +352,11 @@ class AIAgentService:  # pylint: disable=too-many-instance-attributes
         self.conversation_agent = ConversationAgent(
             model_hrid=self.model_hrid,
             language=self.language,
-            capabilities=_capabilities,
+            capabilities=_capabilities + [self._build_truncation_hooks()],
             deps_type=ContextDeps,
         )
+        # Per-turn token charge, replaced by _clean at the start of every stream.
+        self._meter = TokenMeter(user.pk, self.conversation_agent.configuration)
         add_document_rag_search_tool_from_setting(self.conversation_agent, self.user)
         self._conversation_message_token_budget = resolve_conversation_budget(
             self.model_configuration
@@ -418,6 +381,33 @@ class AIAgentService:  # pylint: disable=too-many-instance-attributes
             if not self._history_summary:
                 return ""
             return f"{SUMMARY_SYSTEM_PREFIX}{self._history_summary.strip()}"
+
+    def _init_feature_flags(self) -> None:
+        """Evaluate the user's feature flags once, when the service is built."""
+        self._is_document_upload_enabled = is_feature_enabled(self.user, "document_upload")
+        self._is_web_search_enabled = is_feature_enabled(self.user, "web_search")
+        self._is_presentation_generation_enabled = is_feature_enabled(
+            self.user, "presentation_generation"
+        )
+        self._is_docs_link_fetching_enabled = (
+            bool(settings.DOCS_BASE_URL)
+            and self._is_document_upload_enabled
+            and is_feature_enabled(self.user, "docs_link_fetching")
+        )
+        self._is_smart_search_enabled = self.user.allow_smart_web_search
+
+    def _turn_log(self, event: str, **fields) -> None:
+        """Log one step of the turn, stamped with how far into it we are.
+
+        The turn is the unit worth following in the logs: a request arrives, a
+        question is stored, output is appended as it comes, and the turn either
+        lands or leaves its chunks behind. Every line carries the conversation
+        and the elapsed seconds so one cycle reads top to bottom.
+        """
+        elapsed = time.monotonic() - self._turn_started_at if self._turn_started_at else 0.0
+        turn_logger.info(
+            event, conversation_id=self.conversation.pk, elapsed_s=round(elapsed, 1), **fields
+        )
 
     @property
     def _stop_cache_key(self):
@@ -445,81 +435,24 @@ class AIAgentService:  # pylint: disable=too-many-instance-attributes
 
         This method is a placeholder for stopping the streaming operation.
         """
-        logger.info("Stopping streaming for conversation %s", self.conversation.id)
+        logger.info("stream_stop_requested", conversation_id=self.conversation.id)
         cache.set(self._stop_cache_key, "1", timeout=CACHE_TIMEOUT)
 
     # --------------------------------------------------------------------- #
     # Async internals
     # --------------------------------------------------------------------- #
 
-    async def _persist_user_message_on_error(self, user_message: UIMessage) -> None:
-        """Persist the user message when an LLM error prevents normal finalization.
+    async def beat(self) -> None:
+        """Keepalive hook: append a beat row to the current turn's trail.
 
-        In normal flow, _prepare_update_conversation saves both user and assistant
-        messages after a successful LLM response. On error that path is never reached,
-        so we save the user message here to keep it visible on page reload.
-        The stable incoming message ID prevents double-appending on repeated errors.
+        Bound by the view before the stream starts, so it looks the trail up on
+        every call rather than holding the one in place at the time.
         """
-        await self._record_user_message(user_message)
+        await self._trail.beat()
 
-    @staticmethod
-    def _mark_image_attachments_skipped(user_message: UIMessage) -> bool:
-        """Stamp a ``skipped`` marker on every image-like file part.
-
-        Returns True if at least one attachment was marked. The persisted user
-        bubble keeps the image attachments (filenames + URLs) so the frontend
-        can render a "removed: model can't read images" chip on reload; we just
-        flag each so renderers know not to fetch the image and to show the chip
-        instead of the thumbnail.
-        """
-        marked = False
-        for attachment in iter_image_attachments([user_message]):
-            if attachment.skipped is None:
-                attachment.skipped = {"reason": IMAGE_SKIP_REASON_TEXT_ONLY}
-                marked = True
-        return marked
-
-    async def _persist_user_message_for_image_skip(self, user_message: UIMessage) -> None:
-        """Persist the inbound user message early so it carries the skipped marker.
-
-        ``_prepare_update_conversation`` normally rebuilds the user bubble from
-        the agent's final_output; that path silently drops attachments the agent
-        never saw (because we stripped them), losing the filenames the frontend
-        needs to render the "image removed" chip. By saving the original message
-        here (with markers already stamped), finalization keeps the existing
-        bubble for that request ID.
-        """
-        await self._record_user_message(user_message)
-
-    @sync_to_async
-    @transaction.atomic
-    def _record_user_message(self, user_message):
-        """Append the same request at most once while other turns may be finishing."""
-        self.conversation.refresh_from_db(
-            from_queryset=models.ChatConversation.objects.select_for_update(), fields=["messages"]
-        )
-        if any(message.id == user_message.id for message in self.conversation.messages):
-            return
-        self.conversation.messages = [*self.conversation.messages, user_message]
-        self.conversation.save(update_fields=["messages"])
-
-    def _add_unreadable_images_instruction(self, subject: Optional[str]) -> None:
-        """Tell a text-only model an image is present that it cannot read.
-
-        The model receives the image parts but ignores them; this instruction makes
-        it aware an image was provided so it can say it can't read images rather than
-        answer obliviously. ``subject`` names the image(s), e.g. ``"sample.png"`` or
-        ``"an image in the current project"``.
-        """
-
-        @self.conversation_agent.instructions
-        def acknowledge_unreadable_images() -> str:
-            """Instruct the model to tell the user it cannot read attached images."""
-            return (
-                f"This conversation includes {subject or 'some images'}, but you cannot read or "
-                "process images. If a request depends on it, tell the user you "
-                "can't read images."
-            )
+    def beat_sync(self) -> None:
+        """`beat`, for the WSGI path, where the keepalive loop is not async."""
+        self._trail.beat_sync()
 
     def _new_model_response_message_id(self) -> str:
         """Build the id of the assistant message about to be streamed.
@@ -538,7 +471,7 @@ class AIAgentService:  # pylint: disable=too-many-instance-attributes
             return str(uuid.uuid4())
         return f"trace-{trace_id}"
 
-    async def _stream_content(  # noqa: PLR0912  # pylint: disable=too-many-branches
+    async def _stream_content(  # noqa: PLR0912, PLR0915  # pylint: disable=too-many-branches,too-many-statements
         self,
         messages: List[UIMessage],
         force_web_search: bool = False,
@@ -548,6 +481,7 @@ class AIAgentService:  # pylint: disable=too-many-instance-attributes
         await self._clean()
         translator = V4ToV5Translator()
         with ExitStack() as stack:
+            observed_stream = stack.enter_context(instrumentation.chat_stream(self.model_hrid))
             if self._langfuse_available:
                 stack.enter_context(
                     propagate_attributes(
@@ -559,10 +493,18 @@ class AIAgentService:  # pylint: disable=too-many-instance-attributes
                     )
                 )
                 self._langfuse_span = stack.enter_context(
-                    get_client().start_as_current_observation(name="conversation", as_type="span")
+                    get_client().start_as_current_observation(
+                        name="conversation",
+                        as_type="span",
+                        trace_context={"trace_id": self._trace_id} if self._trace_id else None,
+                    )
                 )
 
             self._model_response_message_id = self._new_model_response_message_id()
+            self._trail.message_id = self._model_response_message_id
+            # Every later line of the turn, whatever module writes it, names the answer
+            structlog.contextvars.bind_contextvars(message_id=self._model_response_message_id)
+            self._turn_log("stream_opened")
             yield self.event_encoder.encode(
                 events_v5.MessageStartEvent(messageId=self._model_response_message_id)
             )
@@ -578,40 +520,90 @@ class AIAgentService:  # pylint: disable=too-many-instance-attributes
                 log = (
                     logger.warning if exc.status_code in EXPECTED_LLM_STATUS_CODES else logger.error
                 )
+                # Not the message: it carries the provider's response body.
                 log(
-                    "LLM provider HTTP error (status=%s) for conversation %s: %s",
-                    exc.status_code,
-                    self.conversation.pk,
-                    exc,
+                    "llm_http_error",
+                    status_code=exc.status_code,
+                    conversation_id=self.conversation.pk,
                 )
-                if messages:
-                    await self._persist_user_message_on_error(messages[-1])
+                observed_stream.outcome = error_code
                 error_event = events_v4.ErrorPart(error=error_code)
                 for translated in translator.translate(error_event):
                     yield self.event_encoder.encode(translated)
             except ModelAPIError as exc:
                 logger.warning(
-                    "LLM provider connection error for conversation %s: %s",
-                    self.conversation.pk,
-                    exc,
+                    "llm_connection_error",
+                    conversation_id=self.conversation.pk,
+                    **safe_error_fields(exc),
                 )
-                if messages:
-                    await self._persist_user_message_on_error(messages[-1])
+                observed_stream.outcome = "model_connection_error"
                 error_event = events_v4.ErrorPart(error="model_connection_error")
                 for translated in translator.translate(error_event):
                     yield self.event_encoder.encode(translated)
             except SummarizationRequiredError as exc:
                 logger.error(
-                    "Summarization required but failed for conversation %s: %s",
-                    self.conversation.pk,
-                    exc,
+                    "history_summary_required_failed",
+                    conversation_id=self.conversation.pk,
+                    error=str(exc),
                 )
-                if messages:
-                    await self._persist_user_message_on_error(messages[-1])
+                observed_stream.outcome = "summarization_failed"
                 error_event = events_v4.ErrorPart(error="summarization_failed")
                 for translated in translator.translate(error_event):
                     yield self.event_encoder.encode(translated)
 
+            except StreamCancelException:
+                # The user pressed stop. The chunks written so far are the
+                # answer, so there is nothing to report as an error. Caught
+                # here because only the WSGI wrapper handles it; under ASGI it
+                # would escape mid-response. Falling through closes the stream
+                # with the same flush and DONE frame as a normal end.
+                self._turn_log("turn_stopped_by_user")
+                observed_stream.outcome = "cancelled"
+
+            except asyncio.CancelledError:
+                # Something cancelled the turn where it stood, so it never
+                # reaches the filing below. A reader leaving is no longer one of
+                # those things: `stream_with_keepalive_async` leaves the turn
+                # running when its reader goes, which is what lets a refreshed
+                # page pick the answer back up. What is left here is the turn
+                # being torn down from outside, a process going down being the
+                # ordinary case. Waiting for the liveness window to notice is
+                # not good enough: a question asked in the meantime lands first,
+                # and folding this turn afterwards leaves the two exchanges
+                # stored in the wrong order for good.
+                #
+                # Shielded because this is a database write inside a task that
+                # is being torn down. If even the shield is cut, the write is
+                # already under way and finishes on its own; what must not
+                # happen is swallowing the cancellation, so it is re-raised.
+                #
+                # GeneratorExit is deliberately not caught: it means the
+                # generator is being closed, and the agent run's own cancel
+                # scopes are torn down with it, so nothing can be awaited to
+                # file anything. That path keeps the liveness window, as does a
+                # turn whose process dies outright.
+                self._turn_log("turn_cancelled")
+                if not self._trail.landed:
+                    self._trail.landed = True
+                    with suppress(asyncio.CancelledError):
+                        await asyncio.shield(self._trail.file())
+                raise
+
+            if not self._trail.landed:
+                # Stop, a handled provider error, an early return: the turn is
+                # over and the code is still running, so file it here rather
+                # than leave it to be found after the liveness window, which
+                # would land it after whatever turn comes next. Marked landed
+                # first so the keepalive stops writing into a trail that is
+                # being filed.
+                self._trail.landed = True
+                await self._trail.file()
+
+            self._turn_log(
+                "stream_closed",
+                text_rows=self._trail.text_rows,
+                snapshot_rows=self._trail.snapshot_rows,
+            )
             for translated in translator.flush():
                 yield self.event_encoder.encode(translated)
             yield DONE_FRAME
@@ -639,7 +631,7 @@ class AIAgentService:  # pylint: disable=too-many-instance-attributes
         self._last_stop_check = now
 
         if await cache.aget(self._stop_cache_key):
-            logger.info("Streaming stopped by cache key for conversation %s", self.conversation.id)
+            logger.info("stream_stopped", conversation_id=self.conversation.id)
             await cache.adelete(self._stop_cache_key)
             raise StreamCancelException()
         return
@@ -652,178 +644,54 @@ class AIAgentService:  # pylint: disable=too-many-instance-attributes
         It can be used to release resources or perform any necessary cleanup.
         """
         self._last_stop_check = 0
-        self._pre_stream_events = []
+        self._last_finish_reason = None
+        self._docs_link_sources = []
+        self._meter = TokenMeter(self.user.pk, self.conversation_agent.configuration)
+        self._turn_started_at = time.monotonic()
+        # A new run id scopes this turn's chunks, so a turn running at the same
+        # time on the same conversation cannot fold, overwrite or delete them.
+        self._trail = TurnTrail(self.conversation, log=self._turn_log)
         await cache.adelete(self._stop_cache_key)
+
+    def _build_truncation_hooks(self) -> Hooks:
+        """Record each model response's finish reason, so `_is_truncated` can read it."""
+        _hooks = Hooks()
+
+        @_hooks.on.after_model_request
+        async def _detect_truncation(_ctx, *, request_context, response):  # pylint: disable=unused-argument
+            self._last_finish_reason = response.finish_reason
+            return response
+
+        return _hooks
+
+    @property
+    def _is_truncated(self) -> bool:
+        """True when the last model response stopped at the output token limit.
+
+        The last round decides: in a tool loop, a round cut off at the limit whose
+        tool call still parsed lets the run continue, and the answer the user reads
+        is the final round's.
+        """
+        return self._last_finish_reason == LENGTH_FINISH_REASON
 
     # --------------------------------------------------------------------- #
     # Core agent runner
     # --------------------------------------------------------------------- #
 
-    async def _refresh_approved_media(self, history, input_images):
-        """Refresh model URLs only for the conversation’s scanned attachments."""
-        history_content = (
-            content
-            for message in history
-            if isinstance(message, ModelRequest)
-            for part in message.parts
-            if isinstance(part, UserPromptPart)
-            if not isinstance(part.content, str)
-            for content in part.content
+    async def _prepare_agent_run(self, messages: List[UIMessage]) -> TurnInputs:
+        """Prepare the turn's inputs, and hand the question to the Langfuse trace."""
+        inputs = await prepare_turn_inputs(
+            messages,
+            conversation=self.conversation,
+            agent=self.conversation_agent,
+            trail=self._trail,
+            document_upload_enabled=self._is_document_upload_enabled,
         )
-        local_keys = {
-            key
-            for content in (*input_images, *history_content)
-            if (key := local_media_key(content)) is not None
-        }
-        ready_media = (
-            {
-                key: content_type
-                async for key, content_type in self.conversation.attachments.filter(
-                    key__in=local_keys,
-                    upload_state=models.AttachmentStatus.READY,
-                ).values_list("key", "content_type")
-            }
-            if local_keys
-            else {}
-        )
-        if local_keys:
-            history = update_history_local_urls(self.conversation, history, ready_media=ready_media)
-
-        return history, ready_media
-
-    async def _prepare_agent_run(
-        self, messages: List[UIMessage]
-    ) -> Tuple[str, List, List, Dict[str, str], Dict[str, Union[int, float]], List, bool]:
-        """
-        Prepare all inputs needed before running the agent.
-
-        This method handles the setup phase before the agent iteration loop:
-        1. Loads and validates conversation history from pydantic_messages
-        2. Pre-signs URLs for any local images in history (S3 signed URLs)
-        3. Infers whether the model supports thinking and strips ThinkingPart if not
-        4. Extracts user prompt, images, and documents from the last message
-        5. Pre-signs URLs for input images
-        6. Updates Langfuse trace with input (if analytics enabled)
-        7. Checks if conversation already has documents in the vector store
-
-        Returns:
-            Tuple containing:
-            - user_prompt: The text content of the user's message
-            - input_images: List of images to send to the model
-            - input_documents: List of documents to parse and store
-            - image_key_mapping: Maps signed URLs back to storage keys (for saving)
-            - usage: Token usage dict (initialized to zero)
-            - history: Validated message history for the agent
-            - conversation_has_own_documents: Whether this
-            conversation has its own (non-project) text attachments
-        """
-        self._incoming_message_id = messages[-1].id
-        history = ModelMessagesTypeAdapter.validate_python(self.conversation.pydantic_messages)
-        user_prompt, input_images, input_documents = self._prepare_prompt(messages[-1])
-        history, ready_media = await self._refresh_approved_media(history, input_images)
-
-        model = self.conversation_agent.model
-        if isinstance(model, Model):
-            model_supports_thinking = model.profile.get("supports_thinking")
-        else:
-            model_supports_thinking = infer_model_profile(model).get("supports_thinking")
-        if not model_supports_thinking:
-            history = _strip_thinking_parts(history)
-
-        # If the resolved model can't accept images, the model still receives them
-        # but ignores them (these endpoints tolerate image parts), and we instruct
-        # it to say so. We keep the images in the payload so they persist to history
-        # and a later turn on a vision-capable model can read them. We also mark each
-        # image attachment on the persisted user message so the frontend can render
-        # an inline "image ignored" chip naming the file.
-        model_supports_image = self.conversation_agent.configuration.supports_image
-        ignored_images = []
-        if not model_supports_image:
-            image_names = list_images(messages)
-            ignored_images += image_names
-            if await project_has_image_attachments(self.conversation.project_id):
-                ignored_images += ["images in the current project"]
-            if ignored_images:
-                # Single chat-wide notice: any image (project or history) is
-                # ignored by this text-only model.
-                self._pre_stream_events.append(
-                    {
-                        "type": IMAGES_SKIPPED_EVENT_TYPE,
-                        "kind": "chat_notice",
-                        "reason": IMAGE_SKIP_REASON_TEXT_ONLY,
-                    }
-                )
-
-        if ignored_images:
-            logger.info(
-                "Model %s cannot read images; instructing it to ignore %d image(s) "
-                "on conversation %s",
-                self.model_hrid,
-                len(input_images),
-                self.conversation.pk,
-            )
-            self._add_unreadable_images_instruction(", ".join(ignored_images))
-            if self._mark_image_attachments_skipped(messages[-1]):
-                await self._persist_user_message_for_image_skip(messages[-1])
-                self._pre_stream_events.append(
-                    {
-                        "type": IMAGES_SKIPPED_EVENT_TYPE,
-                        "kind": "last_message_marked",
-                        "reason": IMAGE_SKIP_REASON_TEXT_ONLY,
-                    }
-                )
-
-        image_actions = ImagePostRunActions()
-        if input_images:
-            # presign URLs for local images
-            input_images = update_local_urls(
-                self.conversation,
-                input_images,
-                updated_url=image_actions.rewrite,
-                ready_media=ready_media,
-            )
-
-        # Pin every project image to the prompt so vision-capable models see them
-        # on every turn, the same way conversation-attached images do. Project
-        # images go AFTER conversation-message images: provider hard caps
-        # (Anthropic ~20 images/request, OpenAI varies) clip the trailing entries
-        # first, so a pinned-library overflow never displaces a user's in-message
-        # image. Their presigned URLs land in `image_actions.drop` so the
-        # finalize/persistence path strips them from `new_messages` before
-        # writing to history - otherwise every turn would accumulate them in
-        # `pydantic_messages` and replay them on every reload.
-        if model_supports_image:
-            project_image_urls = await build_project_image_urls(self.conversation.project_id)
-            if project_image_urls:
-                input_images = list(input_images) + project_image_urls
-                image_actions.drop.update(img.url for img in project_image_urls)
-
         if self._langfuse_available and self._langfuse_span is not None:
             self._langfuse_span.update(
-                input=user_prompt if self._store_analytics else "REDACTED",
+                input=inputs.user_prompt if self._store_analytics else "REDACTED",
             )
-
-        usage = {"promptTokens": 0, "completionTokens": 0, "co2_impact": 0}
-
-        conversation_has_own_documents = self._is_document_upload_enabled and (
-            bool(self.conversation.collection_id)
-            or bool(
-                await models.ChatConversationAttachment.objects.filter(
-                    conversation=self.conversation,
-                    content_type__startswith=TEXT_MIME_PREFIX,
-                    upload_state=models.AttachmentStatus.READY,
-                ).aexists()
-            )
-        )
-        return (
-            user_prompt,
-            input_images,
-            input_documents,
-            image_actions,
-            usage,
-            history,
-            conversation_has_own_documents,
-        )
+        return inputs
 
     def _build_model_history(self, history: list[ModelMessage]) -> list[ModelMessage]:
         """Compact tool cycles and trim to the runtime window for this turn.
@@ -970,11 +838,11 @@ class AIAgentService:  # pylint: disable=too-many-instance-attributes
         if not force_web_search:
             return False
         if not self._is_web_search_enabled:
-            logger.warning("Web search is forced but the feature is disabled, ignoring.")
+            logger.warning("forced_web_search_disabled")
             return False
 
         if not self.conversation_agent.is_web_search_configured():
-            logger.warning("Web search is forced but no web search tool is available, ignoring.")
+            logger.warning("forced_web_search_unavailable")
             return False
 
         self._context_deps.web_search_enabled = True
@@ -1052,7 +920,7 @@ class AIAgentService:  # pylint: disable=too-many-instance-attributes
         if connected:
             return
 
-        yield _connector_unavailable_notice()
+        yield connector_unavailable_notice()
 
     async def _check_should_enable_rag(self, conversation_has_own_documents: bool) -> bool:
         """Check if RAG should be enabled based on actually-indexed documents.
@@ -1099,51 +967,6 @@ class AIAgentService:  # pylint: disable=too-many-instance-attributes
 
         return False
 
-    async def _process_agent_nodes(
-        self, run, state: StreamingState
-    ) -> AsyncGenerator[events_v4.Event, None]:
-        """
-        Process nodes from the Pydantic-AI agent iteration loop.
-
-        The agent produces a stream of nodes representing different stages:
-
-        - **UserPromptNode**: The user's input was received (no-op, just logged)
-        - **ModelRequestNode**: The model is generating a response
-          - Streaming: Yields text/tool deltas as they arrive
-          - Non-streaming: Waits for full response, then yields parts
-        - **CallToolsNode**: The model requested tool calls
-          - Executes tools and yields results
-          - Collects source citations into state.ui_sources
-        - **EndNode**: The agent run is complete
-          - Sets state.model_response_message_id (minted at stream start) so
-            the persisted message keeps the id the client was given
-
-        This method delegates to specialized handlers for each node type,
-        passing the shared StreamingState to track cross-node state.
-
-        The stop check (_agent_stop_streaming) is called for each node to
-        allow cancel between processing steps.
-        """
-        async for node in run:
-            await self._agent_stop_streaming()
-            if Agent.is_user_prompt_node(node):
-                # A user prompt node => The user has provided input
-                pass
-
-            elif Agent.is_model_request_node(node):
-                # A model request node => agent is asking the model to generate a response
-                async for event in self._handle_model_request_node(node, run.ctx, state):
-                    yield event
-
-            elif Agent.is_call_tools_node(node):
-                # A handle-response node => The model returned some data,
-                # potentially calls a tool
-                async for event in self._handle_call_tools_node(node, run.ctx, state):
-                    yield event
-
-            elif Agent.is_end_node(node):
-                # Once an End node is reached, the agent run is complete
-                self._handle_end_node(state)
 
     async def _parse_input_documents(self, documents: List[BinaryContent | DocumentUrl]):
         """
@@ -1156,12 +979,13 @@ class AIAgentService:  # pylint: disable=too-many-instance-attributes
              - Enqueues the parse + RAG store on a Celery worker (reading the
                file from storage by key) and blocks on the result
              - Persists the backend document id on the attachment row
-             - Creates a markdown attachment for non-text files (PDF → MD)
+             - Records the markdown companion the task wrote for non-text
+               files (PDF → MD) as an attachment row
 
         Security: Documents are validated to ensure their URLs match the pattern
          `/media-key/{conversation_pk}/...` to prevent cross-conversation access.
 
-        The parse + store runs in the `parse_and_store_conversation_document_task`
+        The parse + store runs in the `index_conversation_document_task`
         Celery task rather than in-process, so the heavy, hostile-input-exposed
         work is off the request process and capped by the Celery task time limits.
         The turn blocks on the task result, so the UX is unchanged.
@@ -1246,7 +1070,7 @@ class AIAgentService:  # pylint: disable=too-many-instance-attributes
             # thread like the `.get()`/`.forget()` below to keep the event
             # loop free for other streams.
             async_result = await asyncio.to_thread(
-                parse_and_store_conversation_document_task.delay,
+                index_conversation_document_task.delay,
                 self.conversation.collection_id,
                 attachment.key,
                 attachment.file_name,
@@ -1254,7 +1078,7 @@ class AIAgentService:  # pylint: disable=too-many-instance-attributes
                 self.user.sub,
             )
             try:
-                parsed_content, rag_document_id = await asyncio.to_thread(
+                companion_key, rag_document_id = await asyncio.to_thread(
                     async_result.get,
                     timeout=settings.DOCUMENT_PARSE_RESULT_TIMEOUT_SECONDS,
                 )
@@ -1266,11 +1090,11 @@ class AIAgentService:  # pylint: disable=too-many-instance-attributes
                 await asyncio.to_thread(async_result.revoke)
                 raise
             finally:
-                # Drop the (possibly large) parsed-content payload from the result
-                # backend once the task has finished: it has been consumed on
-                # success, and is useless on failure. If the task is still queued
-                # or running (timeout path above), a result written later sits in
-                # Redis until CELERY_RESULT_EXPIRES.
+                # Drop the task result from the result backend once the task has
+                # finished: it has been consumed on success, and is useless on
+                # failure. If the task is still queued or running (timeout path
+                # above), a result written later sits in Redis until
+                # CELERY_RESULT_EXPIRES.
                 await asyncio.to_thread(async_result.forget)
 
             # Persist the backend-side document id on the original attachment row.
@@ -1280,63 +1104,32 @@ class AIAgentService:  # pylint: disable=too-many-instance-attributes
                 attachment.is_indexed = True
                 await attachment.asave(update_fields=["rag_document_id", "is_indexed"])
 
-            if not attachment.content_type.startswith(TEXT_MIME_PREFIX):
-                await sync_to_async(write_markdown_companion)(attachment, parsed_content)
+            if companion_key:
+                # The task wrote the Markdown companion (non-text inputs only) to
+                # a distinct key, so the original file stays intact; record it.
+                await models.ChatConversationAttachment.objects.acreate(
+                    conversation=self.conversation,
+                    uploaded_by=self.user,
+                    key=companion_key,
+                    file_name=f"{attachment.file_name}.md",
+                    content_type=MARKDOWN_MIME_TYPE,
+                    conversion_from=key,
+                    upload_state=models.AttachmentStatus.READY,
+                )
 
         if any_indexed:
             self.conversation.index_state = CollectionIndexState.INDEXED
             await self.conversation.asave(update_fields=["index_state", "updated_at"])
 
-    def _prepare_prompt(  # noqa: PLR0912  # pylint: disable=too-many-branches
-        self, message: UIMessage
-    ) -> Tuple[str, List[BinaryContent | ImageUrl], List[BinaryContent]]:
-        """
-        Prepare the user prompt for the agent.
+    def _setup_docs_links_instruction(self, notes: List[str]) -> None:
+        """Tell the model what happened to each pasted Docs link this turn."""
+        if not notes:
+            return
 
-        This method is used to convert a UIMessage into a format suitable for the agent.
-        It extracts the user content from the message and returns it as a list of UserContent.
-        """
-        user_content = ui_message_to_user_content(message)
-
-        user_prompt = []
-        attachment_images = []
-        attachment_documents = []
-        attachment_audio = []
-        attachment_video = []
-        for content in user_content:
-            if isinstance(content, str):
-                user_prompt.append(content)
-            elif isinstance(content, BinaryContent):
-                if content.is_audio:
-                    attachment_audio.append(content)
-                elif content.is_video:
-                    attachment_video.append(content)
-                elif content.is_image:
-                    attachment_images.append(content)
-                else:
-                    attachment_documents.append(content)
-            elif isinstance(content, ImageUrl):
-                attachment_images.append(content)
-            elif isinstance(content, DocumentUrl):
-                attachment_documents.append(content)
-            else:
-                # Should never happen, but just in case
-                raise ValueError(f"Unsupported UserContent type: {type(content)}")
-
-        if attachment_audio:
-            # Should be handled by the frontend, but just in case
-            raise ValueError("Audio attachments are not supported in the current implementation.")
-        if attachment_video:
-            # Should be handled by the frontend, but just in case
-            raise ValueError("Video attachments are not supported in the current implementation.")
-
-        if len(user_prompt) != 1:
-            raise ValueError(
-                "User prompt must contain exactly one text part, "
-                f"but got {len(user_prompt)} parts: {user_prompt}"
-            )
-
-        return user_prompt[0], attachment_images, attachment_documents
+        @self.conversation_agent.instructions
+        def docs_links_note() -> str:
+            """Inject the outcome of reading each pasted Docs link."""
+            return "\n".join(notes)
 
     async def _build_documents_listing(self) -> DocumentsListing | None:
         """Assemble the per-turn document listing (inlined vs tool-call-only)."""
@@ -1346,11 +1139,14 @@ class AIAgentService:  # pylint: disable=too-many-instance-attributes
         # SUSPICIOUS rows are not yet usable (still being malware-scanned, or
         # quarantined), and surfacing their UUID in the system-prompt listing
         # would let the model target attachments it cannot actually read.
+        # Spreadsheets are queried through the tabular tools, never inlined.
         text_attachments = await sync_to_async(list)(
             self.conversation.attachments.filter(
                 content_type__startswith=TEXT_MIME_PREFIX,
                 upload_state=models.AttachmentStatus.READY,
-            ).order_by("created_at", "id")
+            )
+            .exclude(content_type__in=TABULAR_MIME_TYPES)
+            .order_by("created_at", "id")
         )
         project_text_attachments: list = []
         if self.conversation.project_id:
@@ -1458,6 +1254,35 @@ class AIAgentService:  # pylint: disable=too-many-instance-attributes
                 """Wrap the document_summarize_project tool."""
                 return await document_summarize_project(ctx, *args, **kwargs)
 
+    async def _setup_tabular_tools(self) -> None:
+        """Register the tabular tools when the conversation has READY spreadsheets."""
+        if not self._is_document_upload_enabled:
+            return
+        file_names = [
+            file_name
+            async for file_name in models.ChatConversationAttachment.objects.filter(
+                conversation=self.conversation,
+                content_type__in=TABULAR_MIME_TYPES,
+                upload_state=models.AttachmentStatus.READY,
+            )
+            .order_by("created_at", "id")
+            .values_list("file_name", flat=True)
+        ]
+        if not file_names:
+            return
+
+        @self.conversation_agent.instructions
+        def tabular_instruction() -> str:
+            """Tell the model which spreadsheets are attached and how to query them."""
+            return TABULAR_SYSTEM_PROMPT.format(files=json.dumps(file_names, ensure_ascii=False))
+
+        self.conversation_agent.tool(
+            name="describe_tables", retries=2, description=DESCRIBE_TABLES_TOOL_DESCRIPTION
+        )(describe_tables)
+        self.conversation_agent.tool(
+            name="query_table", retries=3, description=QUERY_TABLE_TOOL_DESCRIPTION
+        )(query_table)
+
     def _setup_web_search_tool(self) -> None:
         """Register model-specific web search tool when configured."""
         if self._web_search_tool_registered:
@@ -1486,7 +1311,7 @@ class AIAgentService:  # pylint: disable=too-many-instance-attributes
         self._web_search_tool_registered = True
 
     def _setup_presentation_tool(self) -> None:
-        """Register the slide deck generation tool when the feature is enabled."""
+        """Register the slide deck generation and update tools when the feature is enabled."""
         if self._presentation_tool_registered or not self._is_presentation_generation_enabled:
             return
 
@@ -1500,7 +1325,32 @@ class AIAgentService:  # pylint: disable=too-many-instance-attributes
             """Wrap the generate_presentation tool to provide context and add the tool."""
             return await generate_presentation(ctx, *args, **kwargs)
 
+        @self.conversation_agent.tool(
+            name="update_presentation",
+            retries=1,
+            description=UPDATE_PRESENTATION_TOOL_DESCRIPTION,
+        )
+        @functools.wraps(update_presentation)
+        async def update_presentation_tool(ctx: RunContext, *args, **kwargs) -> ToolReturn:
+            """Wrap the update_presentation tool to provide context and add the tool."""
+            return await update_presentation(ctx, *args, **kwargs)
+
         self._presentation_tool_registered = True
+
+    def _setup_calculator_tool(self) -> None:
+        """Register the arithmetic tool so the model never computes in its head."""
+        if self._calculator_tool_registered:
+            return
+
+        @self.conversation_agent.instructions
+        def calculator_instruction() -> str:
+            """Inject the calculator system prompt."""
+            return CALCULATE_SYSTEM_PROMPT
+
+        self.conversation_agent.tool(
+            name="calculate", retries=2, description=CALCULATE_TOOL_DESCRIPTION
+        )(calculate_expression)
+        self._calculator_tool_registered = True
 
     def _setup_self_documentation_tool(self) -> None:
         """Register a tool exposing static and runtime self-documentation metadata."""
@@ -1538,17 +1388,20 @@ class AIAgentService:  # pylint: disable=too-many-instance-attributes
     async def _handle_input_documents(
         self,
         input_documents: List[BinaryContent | DocumentUrl],
+        docs_document_ids: List[uuid.UUID],
         conversation_has_own_documents: bool,
-        usage: Dict[str, Union[int, float]],
     ) -> AsyncGenerator[events_v4.Event | DocumentParsingResult, None]:
         """
         Handle document parsing with streaming progress events.
 
-        This method processes documents attached to the user's message:
+        This method processes documents attached to the user's message and the
+        Docs documents it links to:
         1. Emits a ToolCallPart event to show "document_parsing" in the UI
-        2. Calls _parse_input_documents() to store documents in the vector store
-        3. Emits ToolResultPart with success/error status
-        4. Yields a DocumentParsingResult marker as the final item
+        2. Snapshots the linked Docs documents (failures become model notes)
+        3. Calls _parse_input_documents() to store documents in the vector store
+        4. Replaces the previous Docs snapshots once the new ones are indexed
+        5. Emits ToolResultPart with success/error status
+        6. Yields a DocumentParsingResult marker as the final item
 
         The DocumentParsingResult pattern allows the caller to:
         - Yield all events to the stream in real-time
@@ -1562,10 +1415,10 @@ class AIAgentService:  # pylint: disable=too-many-instance-attributes
             DocumentParsingResult: Final marker with success status (must be last)
         """
         if not self._is_document_upload_enabled and input_documents:
-            logger.warning("Document upload feature is disabled, ignoring input documents.")
+            logger.warning("input_documents_ignored_upload_disabled")
             input_documents = []
 
-        if not input_documents:
+        if not input_documents and not docs_document_ids:
             yield DocumentParsingResult(success=True, has_documents=conversation_has_own_documents)
             return
 
@@ -1573,14 +1426,58 @@ class AIAgentService:  # pylint: disable=too-many-instance-attributes
         yield events_v4.ToolCallPart(
             tool_call_id=_tool_call_id,
             tool_name="document_parsing",
-            args={"documents": [{"identifier": doc.identifier} for doc in input_documents]},
+            args={
+                "documents": [{"identifier": doc.identifier} for doc in input_documents]
+                + [
+                    {"identifier": docs_document_url(document_id)}
+                    for document_id in docs_document_ids
+                ]
+            },
         )
+
+        snapshots = []
+        if docs_document_ids:
+            snapshots, docs_notes = await store_docs_snapshots(
+                self.conversation, self.user, self._context_deps.session or {}, docs_document_ids
+            )
+            self._turn_log(
+                "docs_links_read",
+                read=len(snapshots),
+                failed=len(docs_document_ids) - len(snapshots),
+            )
+            self._setup_docs_links_instruction(docs_notes)
+            input_documents = [
+                *input_documents,
+                *(
+                    DocumentUrl(
+                        url=f"{DOCUMENT_URL_PREFIX}{snapshot.key}",
+                        identifier=snapshot.file_name,
+                        media_type=MARKDOWN_MIME_TYPE,
+                    )
+                    for snapshot in snapshots
+                ),
+            ]
+        if not input_documents:
+            # Every Docs link failed: the model explains why, the indicator says so too.
+            # The turn goes on, unlike a parsing error.
+            yield events_v4.ToolResultPart(
+                tool_call_id=_tool_call_id,
+                result={"state": "error", "kind": "docs_links_unreadable"},
+            )
+            yield DocumentParsingResult(success=True, has_documents=conversation_has_own_documents)
+            return
 
         try:
             await self._parse_input_documents(input_documents)
-        except Exception as exc:  # pylint: disable=broad-except
+        except Exception as exc:  # pylint: disable=broad-except #noqa: BLE001
+            await discard_snapshots(self.conversation, snapshots)
             error_kind = resolve_rag_error_code(exc)
-            logger.exception("Error parsing input documents (%s): %s", error_kind, exc)
+            # No exc_info: the exception text can echo document content.
+            logger.error(
+                "input_documents_parse_failed",
+                error_kind=error_kind,
+                error_type=type(exc).__name__,
+            )
             yield (
                 events_v4.ToolResultPart(
                     tool_call_id=_tool_call_id,
@@ -1590,149 +1487,23 @@ class AIAgentService:  # pylint: disable=too-many-instance-attributes
             yield (
                 events_v4.FinishMessagePart(
                     finish_reason=events_v4.FinishReason.ERROR,
-                    usage=events_v4.Usage(
-                        prompt_tokens=usage["promptTokens"],
-                        completion_tokens=usage["completionTokens"],
-                        co2_impact=usage["co2_impact"],
-                    ),
+                    # Nothing has reached the model yet.
+                    usage=AgentUsage().to_event(),
                 )
             )
             yield DocumentParsingResult(success=False, has_documents=conversation_has_own_documents)
             return
+        await delete_replaced_snapshots(self.conversation, snapshots)
+        for snapshot in snapshots:
+            source = SourceUrlUIPart(
+                type="source-url",
+                sourceId=str(uuid.uuid4()),
+                url=docs_document_url(snapshot.docs_document_id),
+            )
+            self._docs_link_sources.append(source)
+            yield events_v4.SourcePart(id=source.sourceId, url=source.url)
         yield events_v4.ToolResultPart(tool_call_id=_tool_call_id, result={"state": "done"})
         yield DocumentParsingResult(success=True, has_documents=True)
-
-    async def _handle_non_streaming_response(self, node, run_ctx):
-        """Run a model node without streaming, emitting its parts as events."""
-        result = await node.run(run_ctx)
-        for part in result.model_response.parts:
-            if isinstance(part, TextPart):
-                if self._fake_streaming_delay:
-                    for i in range(0, len(part.content), 4):
-                        await self._agent_stop_streaming()
-                        yield events_v4.TextPart(text=part.content[i : i + 4])
-                        if os.environ.get("PYTHON_SERVER_MODE") == "async":
-                            await asyncio.sleep(self._fake_streaming_delay)
-                        else:
-                            # sync mode needed for tests time manipulation
-                            time.sleep(self._fake_streaming_delay)
-                else:
-                    yield events_v4.TextPart(text=part.content)
-            elif isinstance(part, ToolCallPart):
-                yield events_v4.ToolCallPart(
-                    tool_call_id=part.tool_call_id,
-                    tool_name=part.tool_name,
-                    args=json.loads(part.args) if part.args else {},
-                )
-            elif isinstance(part, ThinkingPart):
-                yield events_v4.ReasoningPart(reasoning=part.content)
-            else:
-                logger.warning("Unknown part type: %s", type(part))
-
-    async def _handle_streaming_response(self, node, run_ctx, state: StreamingState):
-        """Stream a model node, emitting text/tool/reasoning deltas as events."""
-        async with node.stream(run_ctx) as request_stream:
-            async for event in request_stream:
-                await self._agent_stop_streaming()
-                if isinstance(event, PartStartEvent):
-                    if isinstance(event.part, TextPart):
-                        yield events_v4.TextPart(text=event.part.content)
-                    elif isinstance(event.part, ToolCallPart):
-                        yield events_v4.ToolCallStreamingStartPart(
-                            tool_call_id=event.part.tool_call_id,
-                            tool_name=event.part.tool_name,
-                        )
-                    elif isinstance(event.part, ThinkingPart):
-                        yield events_v4.ReasoningPart(reasoning=event.part.content)
-                elif isinstance(event, PartDeltaEvent):
-                    if isinstance(event.delta, TextPartDelta):
-                        yield events_v4.TextPart(text=event.delta.content_delta)
-                    elif isinstance(event.delta, ToolCallPartDelta):
-                        state.tool_is_streaming = True
-                        yield events_v4.ToolCallDeltaPart(
-                            tool_call_id=event.delta.tool_call_id,
-                            args_text_delta=event.delta.args_delta,
-                        )
-                    elif isinstance(event.delta, ThinkingPartDelta):
-                        yield events_v4.ReasoningPart(reasoning=event.delta.content_delta)
-
-    async def _handle_model_request_node(
-        self, node, run_ctx, state: StreamingState
-    ) -> AsyncGenerator[events_v4.Event, None]:
-        """Handle model request node - streaming or non-streaming."""
-        state.tool_is_streaming = False
-        if not self._support_streaming:
-            async for event in self._handle_non_streaming_response(node, run_ctx):
-                yield event
-        else:
-            async for event in self._handle_streaming_response(node, run_ctx, state):
-                yield event
-
-    async def _handle_call_tools_node(
-        self, node, run_ctx, state: StreamingState
-    ) -> AsyncGenerator[events_v4.Event, None]:
-        """Stream a tool-call node, emitting tool result/error events."""
-        async with node.stream(run_ctx) as handle_stream:
-            async for event in handle_stream:
-                await self._agent_stop_streaming()
-                logger.debug("Received request_stream event: %s", type(event))
-                if isinstance(event, FunctionToolCallEvent):
-                    if not state.tool_is_streaming:
-                        yield events_v4.ToolCallPart(
-                            tool_call_id=event.tool_call_id,
-                            tool_name=event.part.tool_name,
-                            args=json.loads(event.part.args) if event.part.args else {},
-                        )
-                elif isinstance(event, FunctionToolResultEvent):
-                    # An outage reaches the model as a failed ToolReturnPart.
-                    if self._datagouv.take_outage():
-                        yield _connector_unavailable_notice()
-                    if isinstance(event.part, ToolReturnPart):
-                        if event.part.metadata and (sources := event.part.metadata.get("sources")):
-                            for source_url in sources:
-                                source_id = str(uuid.uuid4())
-                                state.ui_sources.append(
-                                    SourceUrlUIPart(
-                                        type="source-url", sourceId=source_id, url=source_url
-                                    )
-                                )
-                                yield events_v4.SourcePart(id=source_id, url=source_url)
-                        yield events_v4.ToolResultPart(
-                            tool_call_id=event.tool_call_id, result=event.part.content
-                        )
-
-                    elif isinstance(event.part, RetryPromptPart):
-                        yield events_v4.ToolResultPart(
-                            tool_call_id=event.tool_call_id, result=event.part.content
-                        )
-                    else:
-                        logger.warning("Unexpected tool result type: %s", type(event.part))
-
-    def _handle_end_node(self, state: StreamingState) -> None:
-        """Handle end node - set message ID."""
-        if state.model_response_message_id:
-            logger.error("_model_response_message_id already set")
-        # Minted (and streamed) by _stream_content: the persisted message must
-        # carry the same id the client already assigned to the live one.
-        state.model_response_message_id = self._model_response_message_id
-
-    async def _generate_title_if_needed(self) -> str | None:
-        """Generate and set title if auto-title conditions are met."""
-        user_messages_count = sum(1 for msg in self.conversation.messages if msg.role == "user")
-        if user_messages_count != settings.AUTO_TITLE_AFTER_USER_MESSAGES:
-            return None
-        if self.conversation.title_set_by_user_at:
-            return None
-        previous_title = self.conversation.title
-        title = await self._generate_title()
-        if title and await models.ChatConversation.objects.filter(
-            pk=self.conversation.pk,
-            title_set_by_user_at__isnull=True,
-            title=previous_title,
-        ).aupdate(title=title):
-            self.conversation.title = title
-            return title
-        return None
 
     def _update_langfuse_trace(self, run_output) -> None:
         """Update the Langfuse trace with the final output, if analytics are enabled."""
@@ -1745,12 +1516,14 @@ class AIAgentService:  # pylint: disable=too-many-instance-attributes
         self,
         new_messages: list,
         run_output,
-        usage: Dict[str, Union[int, float]],
-        state: StreamingState,
+        usage: AgentUsage,
+        ui_sources: List[SourceUrlUIPart],
         image_actions: ImagePostRunActions,
     ) -> AsyncGenerator[events_v4.Event, None]:
         """
         Finalize the conversation after the agent run completes.
+
+        `usage` is this turn's alone.
 
         This method handles all post-processing:
         1. Final stop check (allows late cancellation)
@@ -1770,32 +1543,43 @@ class AIAgentService:  # pylint: disable=too-many-instance-attributes
             FinishMessagePart: Always emitted last to signal completion
         """
         await self._agent_stop_streaming(force_cache_check=True)
+        self._turn_log(
+            "run_finished",
+            prompt_tokens=usage.prompt_tokens,
+            completion_tokens=usage.completion_tokens,
+        )
 
         # Total tokens the model processed for this request, across every
         # tool-loop round-trip (RAG/web-search results fed back as input count
         # too): that is the real inference load the cooldown should reflect.
-        # Captured before _prepare_update_conversation folds it into the
-        # conversation's cumulative total.
-        request_tokens = int(usage["promptTokens"]) + int(usage["completionTokens"])
+        request_tokens = usage.prompt_tokens + usage.completion_tokens
 
-        # Per-message CO2 impact, captured before _prepare_update_conversation
-        # folds the conversation's cumulative total into usage["co2_impact"].
-        message_co2_impact = usage["co2_impact"]
-
-        await self._save_turn(
+        conversation_usage = await sync_to_async(self._write_finished_turn)(
             final_output=new_messages,
             usage=usage,
-            ui_sources=state.ui_sources,
-            model_response_message_id=state.model_response_message_id,
+            ui_sources=ui_sources,
+            # Minted (and streamed) by _stream_content: the persisted message must
+            # carry the same id the client already assigned to the live one.
+            model_response_message_id=self._model_response_message_id,
             image_actions=image_actions,
         )
 
-        generated_title = await self._generate_title_if_needed()
+        self._turn_log("turn_stored")
 
-        cooldown_seconds = await sync_to_async(record_and_compute_cooldown)(
-            self.user.pk, self.conversation_agent.configuration, request_tokens
-        )
+        generated_title = await generate_title_if_needed(self.conversation, self.language)
+        if generated_title:
+            self._turn_log("conversation_named")
+
+        await self._meter.charge(request_tokens)
+        # Read the cooldown rather than take what that charge returned: the
+        # turn charges as it goes, so by now there can be nothing left to
+        # charge, and a charge of nothing reports no cooldown even when one is
+        # in force. That is every turn of a model that does not stream. This is
+        # the value `ChatCooldownThrottle` will enforce on the next request, so
+        # it is the one the client has to count down.
+        cooldown_seconds = await sync_to_async(get_cooldown_remaining)(self.user.pk)
         if cooldown_seconds:
+            self._turn_log("cooldown_owed", seconds=cooldown_seconds)
             yield events_v4.DataPart(data=[{"type": "cooldown", "seconds": cooldown_seconds}])
 
         if generated_title:
@@ -1809,48 +1593,37 @@ class AIAgentService:  # pylint: disable=too-many-instance-attributes
                 ]
             )
         self._update_langfuse_trace(run_output)
-        # Stream the CO2 annotation _prepare_update_conversation persists, so the
+        # Stream the CO2 annotation prepare_update_conversation persists, so the
         # live message carries it like a reload does. Only that key is stored:
         # the usage in the finish frame below is streamed but never persisted.
-        if message_co2_impact:
-            yield events_v4.MessageAnnotationPart(annotations=[{"co2_impact": message_co2_impact}])
-        # Vercel finish message
+        if usage.co2_impact:
+            yield events_v4.MessageAnnotationPart(annotations=[{"co2_impact": usage.co2_impact}])
+
+        if self._is_truncated:
+            yield events_v4.MessageAnnotationPart(annotations=[truncation_annotation()])
+
+        # Vercel finish message. Its usage is the conversation's running total,
+        # this turn included, not the turn's own.
         yield events_v4.FinishMessagePart(
-            finish_reason=events_v4.FinishReason.STOP,
-            usage=events_v4.Usage(
-                prompt_tokens=usage["promptTokens"],
-                completion_tokens=usage["completionTokens"],
-                co2_impact=usage["co2_impact"],
+            finish_reason=(
+                events_v4.FinishReason.LENGTH if self._is_truncated else events_v4.FinishReason.STOP
             ),
+            usage=conversation_usage.to_event(),
         )
 
-    async def _run_agent(  # pylint: disable=too-many-locals,too-many-branches,too-many-statements  # noqa: PLR0912
-        self,
-        messages: List[UIMessage],
-        force_web_search: bool = False,
-        force_datagouv: bool = False,
-    ) -> AsyncGenerator[events_v4.Event | events_v5.Event, None]:
-        """Run the Pydantic AI agent and stream events."""
-        if not messages or messages[-1].role != "user":
-            return
+    async def _reindex_phase(
+        self, conversation_has_own_documents: bool
+    ) -> AsyncGenerator[events_v4.Event, None]:
+        """Bring the conversation's collection back up to date, if it is stale.
 
-        (
-            user_prompt,
-            input_images,
-            input_documents,
-            image_actions,
-            usage,
-            history,
-            conversation_has_own_documents,
-        ) = await self._prepare_agent_run(messages)
+        Re-index (or report busy) when the conversation has READY attachments and
+        its index is not current. INDEXING is included: reindex_conversation handles
+        the concurrent-claim case by yielding a busy error when it cannot claim the row.
 
-        for pre_event in self._pre_stream_events:
-            yield events_v4.DataPart(data=[pre_event])
-        self._pre_stream_events = []
-
-        # Re-index (or report busy) when the conversation has READY attachments and
-        # its index is not current. INDEXING is included: reindex_conversation handles
-        # the concurrent-claim case by yielding a busy error when it cannot claim the row.
+        The caller abandons the turn when one of these events is an error finish,
+        which closes this generator before the refresh below - the same thing the
+        inline version did by returning out of the loop.
+        """
         is_conversation_deindexed = bool(
             self._is_document_upload_enabled
             and self.conversation.index_state
@@ -1861,253 +1634,253 @@ class AIAgentService:  # pylint: disable=too-many-instance-attributes
             )
             and conversation_has_own_documents
         )
-        if is_conversation_deindexed:
-            listing = await self._build_documents_listing()
-            in_context_ids = (
-                {doc.document_id for doc in listing.documents if doc.access == ACCESS_FULL_CONTEXT}
-                if listing
-                else set()
-            )
-            async for event in reindex_conversation(self.conversation, in_context_ids):
-                yield event
-                if (
-                    isinstance(event, events_v4.FinishMessagePart)
-                    and event.finish_reason == events_v4.FinishReason.ERROR
-                ):
-                    return
-            await self.conversation.arefresh_from_db(fields=["collection_id", "index_state"])
-
-        doc_result = None
-        async for item in self._handle_input_documents(
-            input_documents, conversation_has_own_documents, usage
-        ):
-            if isinstance(item, DocumentParsingResult):
-                doc_result = item
-            else:
-                yield item
-
-        if doc_result is None or not doc_result.success:
+        if not is_conversation_deindexed:
             return
 
-        conversation_has_own_documents = doc_result.has_documents
+        listing = await self._build_documents_listing()
+        in_context_ids = (
+            {doc.document_id for doc in listing.documents if doc.access == ACCESS_FULL_CONTEXT}
+            if listing
+            else set()
+        )
+        async for event in reindex_conversation(self.conversation, in_context_ids):
+            yield event
+        await self.conversation.arefresh_from_db(fields=["collection_id", "index_state"])
 
-        # The budget check runs on `history` (stored previous turns) only; the incoming
-        # user message is not counted, by design — a turn tipped over by it alone is caught
-        # next turn, and the security buffer absorbs the overflow meanwhile (see ADR 0002).
-        async for item in self._run_history_summary_phase(history):
-            if isinstance(item, PreparedHistory):
-                history = item.history
+    @staticmethod
+    async def _stream_phase(phase, sentinel_type, into: list) -> AsyncGenerator:
+        """Stream a phase's events, keeping the result it ends on off the stream.
+
+        A phase hands its result back as the last item of its own stream, because
+        an async generator cannot return a value (the `DocumentParsingResult`
+        sentinel pattern, documented on `_handle_input_documents`). This is that
+        convention in one place: events go out, the sentinel lands in `into`.
+        """
+        async for item in phase:
+            if isinstance(item, sentinel_type):
+                into.append(item)
             else:
                 yield item
 
-        await self._agent_stop_streaming(force_cache_check=True)
+    async def _prepare_tools(
+        self, force_web_search: bool, conversation_has_own_documents: bool
+    ) -> None:
+        """Register the tools this turn is allowed to use."""
         self._setup_self_documentation_tool()
+        self._setup_calculator_tool()
         self._setup_presentation_tool()
         self._setup_web_search_tool()
         self._setup_web_search(force_web_search)
 
         await self._setup_document_support(conversation_has_own_documents)
 
+        await self._setup_tabular_tools()
+
+    async def _run_agent(
+        self,
+        messages: List[UIMessage],
+        force_web_search: bool = False,
+        force_datagouv: bool = False,
+    ) -> AsyncGenerator[events_v4.Event | events_v5.Event, None]:
+        """Run the Pydantic AI agent and stream events.
+
+        A pipeline: settle what the model needs to see, then hand over to
+        `_stream_agent_run`. Each step that can end the turn on its own does so
+        by way of the phase it belongs to.
+        """
+        if not messages or messages[-1].role != "user":
+            return
+        self._incoming_message_id = messages[-1].id
+        self._trail.request_message_id = self._incoming_message_id
+
+        # A previous turn may have been cut short and left chunks behind. Fold
+        # them before this turn reads the history, so the model sees the
+        # interrupted exchange rather than a question with no answer.
+        if await sync_to_async(persist_leftover_chunks)(self.conversation):
+            self._turn_log("previous_turn_folded")
+
+        inputs = await self._prepare_agent_run(messages)
+        # Both change as the phases below settle them.
+        history = inputs.history
+        conversation_has_own_documents = inputs.conversation_has_own_documents
+
+        self._turn_log(
+            "turn_prepared",
+            history_messages=len(history),
+            images=len(inputs.input_images),
+            documents=len(inputs.input_documents),
+        )
+
+        # Held for the snapshots, which rewrite presigned image URLs to their
+        # durable form before storing them.
+        self._trail.image_actions = inputs.image_actions
+        await self._trail.append_question(inputs.user_prompt, inputs.input_images)
+        self._turn_log("question_stored")
+
+        for pre_event in inputs.pre_stream_events:
+            yield events_v4.DataPart(data=[pre_event])
+
+        async for event in self._reindex_phase(conversation_has_own_documents):
+            yield event
+            if _is_error_finish(event):
+                return
+
+        docs_document_ids = []
+        if self._is_docs_link_fetching_enabled:
+            docs_document_ids, over_limit_notes = limit_docs_links(
+                extract_docs_document_ids(inputs.user_prompt)
+            )
+            self._setup_docs_links_instruction(over_limit_notes)
+        parsed: list[DocumentParsingResult] = []
+        async for event in self._stream_phase(
+            self._handle_input_documents(
+                inputs.input_documents, docs_document_ids, conversation_has_own_documents
+            ),
+            DocumentParsingResult,
+            parsed,
+        ):
+            yield event
+
+        if not parsed or not parsed[-1].success:
+            return
+
+        conversation_has_own_documents = parsed[-1].has_documents
+
+        # The budget check runs on `history` (stored previous turns) only; the incoming
+        # user message is not counted, by design — a turn tipped over by it alone is caught
+        # next turn, and the security buffer absorbs the overflow meanwhile (see ADR 0002).
+        prepared: list[PreparedHistory] = []
+        async for event in self._stream_phase(
+            self._run_history_summary_phase(history), PreparedHistory, prepared
+        ):
+            yield event
+
+        if prepared:
+            history = prepared[-1].history
+
+        await self._agent_stop_streaming(force_cache_check=True)
+        await self._prepare_tools(force_web_search, conversation_has_own_documents)
+
+        async for event in self._stream_agent_run(
+            [inputs.user_prompt] + inputs.input_images,
+            history,
+            force_datagouv,
+            inputs.image_actions,
+        ):
+            yield event
+
+    async def _stream_agent_run(
+        self,
+        agent_input: list,
+        history: list[ModelMessage],
+        force_datagouv: bool,
+        image_actions: ImagePostRunActions,
+    ) -> AsyncGenerator[events_v4.Event | events_v5.Event, None]:
+        """Iterate the agent graph and store the turn it produced.
+
+        Everything the model needs is settled by the time this runs: it enters the
+        connector toolsets, streams the graph's events, and hands the finished run
+        to `_finalize_conversation`.
+        """
         async with AsyncExitStack() as stack:
             mcp_toolsets = await self._enter_datagouv_toolsets(stack, force_datagouv)
 
             async for event in self._settle_datagouv(connected=bool(mcp_toolsets)):
                 yield event
 
-            # Help Mistral to prevent `Unexpected role 'user' after role 'tool'` error.
-            if history and history[-1].kind == "request":
-                if history[-1].parts and history[-1].parts[-1].part_kind == "tool-return":
-                    history.append(ModelResponse(parts=[TextPart(content="ok")], kind="response"))
+            append_filler_after_dangling_request(history)
             message_history = history if history else None
+            _max_tokens = get_max_output_tokens(self.conversation_agent.configuration)
+            model_settings = ModelSettings(max_tokens=_max_tokens) if _max_tokens else None
 
+            async def snapshot_closed_tool_step(_ctx, request_context):
+                """Snapshot the tool cycle once its returns are in the run.
+
+                Pydantic AI adds them just before this hook, not when the
+                model request node is handed out, which would be too early.
+                """
+                await self._trail.snapshot_closed_tool_step(run)
+                return request_context
+
+            self._turn_log("model_called")
             async with self.conversation_agent.iter(
-                [user_prompt] + input_images,
+                agent_input,
                 # History passes through the ProcessHistory capability set on the agent.
                 message_history=message_history,
                 deps=self._context_deps,
                 toolsets=mcp_toolsets,
+                capabilities=[
+                    Hooks(
+                        before_model_request=snapshot_closed_tool_step,
+                        tool_validate_error=soft_fail_last_invalid_tool_call,
+                    )
+                ],
+                model_settings=model_settings,
             ) as run:
-                state = StreamingState()
-                async for event in self._process_agent_nodes(run, state):
-                    yield event
-
-                # Extract values from run before exiting the context manager
-                new_messages = run.result.new_messages()
-                run_output = run.result.output
-                final_usage = run.usage
-                usage["promptTokens"] = final_usage.input_tokens
-                usage["completionTokens"] = final_usage.output_tokens
-                usage["co2_impact"] = _extract_co2_from_usage(final_usage)
+                mapper = TurnEventMapper(
+                    trail=self._trail,
+                    meter=self._meter,
+                    check_stop=self._agent_stop_streaming,
+                    model_configuration=self.conversation_agent.configuration,
+                    supports_streaming=self._support_streaming,
+                    fake_streaming_delay=self._fake_streaming_delay,
+                    datagouv=self._datagouv,
+                )
+                try:
+                    async for event in mapper.events(run):
+                        yield event
+                except UnexpectedModelBehavior:
+                    # Pydantic AI raises when the token limit cuts a response before
+                    # any text or mid-tool-call. Store what was written and show the
+                    # truncation notice rather than an error.
+                    if not self._is_truncated:
+                        raise
+                    self._turn_log("token_limit_reached")
+                    new_messages = _keep_truncated_text(run.new_messages())
+                    run_output = None
+                else:
+                    # Extract values from run before exiting the context manager
+                    new_messages = run.result.new_messages()
+                    run_output = run.result.output
+                usage = AgentUsage.from_run(run.usage)
 
         async for event in self._finalize_conversation(
-            new_messages, run_output, usage, state, image_actions
+            new_messages,
+            run_output,
+            usage,
+            self._docs_link_sources + mapper.state.ui_sources,
+            image_actions,
         ):
             yield event
 
-    @staticmethod
-    def _apply_image_actions(
-        final_output: List[ModelRequest | ModelMessage],
-        image_actions: Optional[ImagePostRunActions],
-    ) -> None:
-        """Rewrite or drop image URLs in every ``UserPromptPart`` of ``final_output``.
+    def _write_finished_turn(self, **kwargs) -> AgentUsage:
+        """Store the turn and drop the chunks it was written from.
 
-        Mutates in place: the merged views, the UI-message conversion, and
-        the ``pydantic_messages`` JSON dump downstream all read from
-        ``final_output``'s parts, so a single in-place pass covers every
-        persistence path. Replacing ``part.content`` with a new list (rather
-        than mutating it during iteration) keeps Pydantic-AI's validation
-        happy.
+        One transaction, so the conversation never holds the turn twice: the
+        chunks are only ever the copy of record while the turn has not landed.
+        The turn is stored before the title is generated, which is an LLM
+        round-trip during which a reload would otherwise show the answer
+        missing.
+
+        Returns the conversation's usage total, this turn included.
         """
-        if not image_actions or not (image_actions.rewrite or image_actions.drop):
-            return
-        for msg in final_output:
-            if not isinstance(msg, ModelRequest):
-                continue
-            for part in msg.parts:
-                if not isinstance(part, UserPromptPart):
-                    continue
-                new_content = []
-                for content in part.content:
-                    if isinstance(content, (ImageUrl, DocumentUrl)):
-                        if content.url in image_actions.drop:
-                            continue
-                        if rewritten := image_actions.rewrite.get(content.url):
-                            content.url = rewritten
-                    new_content.append(content)
-                part.content = new_content
-
-    @sync_to_async
-    @transaction.atomic
-    def _save_turn(self, **payload):
-        fields = ["messages", "pydantic_messages", "agent_usage"]
-        self.conversation.refresh_from_db(
-            from_queryset=models.ChatConversation.objects.select_for_update(),
-            fields=[*fields, "title", "title_set_by_user_at"],
-        )
-        self._prepare_update_conversation(**payload)
-        self.conversation.save(update_fields=[*fields, "updated_at"])
-
-    def _prepare_update_conversation(
-        self,
-        *,
-        final_output: List[ModelRequest | ModelMessage],
-        usage: Dict[str, Union[int, float]],
-        ui_sources: Optional[List[SourceUrlUIPart]] = None,
-        model_response_message_id: str | None = None,
-        image_actions: Optional[ImagePostRunActions] = None,
-    ):  # pylint: disable=too-many-arguments
-        """
-        Save everything related to the conversation.
-
-        Things to improve here:
-         - The way we need to add the UI sources to the final output message.
-
-        Args:
-            final_output (List[ModelRequest | ModelMessage]): The final output from the agent.
-            usage (Dict[str, Union[int, float]]): Token and CO2 usage statistics
-            (mutated in-place to accumulate across turns).
-            model_response_message_id (str | None): Message ID
-            ui_sources (List[SourceUrlUIPart]): Optional UI sources to include.
-            image_actions (ImagePostRunActions | None): Per-turn image-URL
-            surgery to apply before persistence (rewrite presigned URLs back
-            to durable form for in-message images, drop pinned project
-            images outright). See ``ImagePostRunActions`` for details.
-        """
-        self._apply_image_actions(final_output, image_actions)
-
-        _merged_final_output_request = ModelRequest(
-            parts=[
-                part for msg in final_output if isinstance(msg, ModelRequest) for part in msg.parts
-            ],
-            kind="request",
-        )
-        _merged_final_output_message = ModelResponse(
-            parts=[
-                part for msg in final_output if isinstance(msg, ModelResponse) for part in msg.parts
-            ],
-            kind="response",
-        )
-
-        _output_ui_message = model_message_to_ui_message(_merged_final_output_message)
-        if ui_sources:
-            _output_ui_message.parts += ui_sources
-        if model_response_message_id:
-            _output_ui_message.id = model_response_message_id
-        else:
-            logger.warning("model_response_message_id is None")
-
-        co2_impact = usage["co2_impact"]
-        if co2_impact:
-            _output_ui_message.metadata = {
-                **(_output_ui_message.metadata or {}),
-                "co2_impact": co2_impact,
-            }
-
-        usage["co2_impact"] += self.conversation.agent_usage.get("co2_impact", 0)
-        usage["promptTokens"] += self.conversation.agent_usage.get("promptTokens", 0)
-        usage["completionTokens"] += self.conversation.agent_usage.get("completionTokens", 0)
-
-        self.conversation.agent_usage = usage
-
-        incoming_message_id = getattr(self, "_incoming_message_id", None)
-        request_index = next(
-            (
-                index
-                for index, message in enumerate(self.conversation.messages)
-                if message.role == "user" and message.id == incoming_message_id
-            ),
-            None,
-        )
-        last_is_user = self.conversation.messages and self.conversation.messages[-1].role == "user"
-        if request_index is not None:
-            self.conversation.messages.insert(request_index + 1, _output_ui_message)
-        else:
-            if incoming_message_id or not last_is_user:
-                request = model_message_to_ui_message(_merged_final_output_request)
-                if request is not None:
-                    if incoming_message_id:
-                        request.id = incoming_message_id
-                    self.conversation.messages.append(request)
-            self.conversation.messages.append(_output_ui_message)
-
-        final_output_json = json.loads(
-            ModelMessagesTypeAdapter.dump_json(final_output).decode("utf-8")
-        )
-        self.conversation.pydantic_messages += final_output_json
-
-    async def _generate_title(self) -> str | None:
-        """Generate a title for the conversation using LLM based on first messages."""
-
-        # Build context from messages
-        # Note: We intentionally use only msg.content for title generation.
-        # Parts containing tool invocations or reasoning are excluded as they
-        # don't contribute to a meaningful context here
-        context = "\n".join(
-            f"{msg.role}: {(msg.content or '')[:300]}"  # Limit content length per message
-            for msg in self.conversation.messages
-            if msg.content
-        )
-
-        language = self.language or settings.LANGUAGE_CODE
-        prompt = (
-            "Generate a concise title (3-5 words, max 100 characters) for this conversation.\n\n"
-            "Requirements:\n"
-            "- Capture the main topic or user intent\n"
-            "- The title must be a simple string, no markdown\n"
-            "- Help the user quickly identify the conversation\n"
-            f"- Match the language of the user messages (default: {language})\n"
-            "- Avoid the word 'summary' unless explicitly requested\n\n"
-            "Output: Title text only, no quotes, labels, or explanation.\n\n"
-            f"Conversation:\n{context}"
-        )
-        try:
-            agent = TitleGenerationAgent()
-            result = await agent.run(prompt)
-            title = (result.output or "").strip()[:100]  # Enforce max length (conversation.title)
-            logger.info("Generated title for conversation %s", self.conversation.pk)
-            return title if title else None
-        except Exception as exc:  # pylint: disable=broad-except #noqa: BLE001
-            logger.warning(
-                "Failed to generate title for conversation %s: %s", self.conversation.pk, exc
+        with transaction.atomic():
+            # Re-read under a lock: a turn running in another tab may have
+            # landed since this one loaded the conversation, and appending to
+            # the stale copy would erase it.
+            self.conversation.refresh_from_db(
+                from_queryset=models.ChatConversation.objects.select_for_update(),
+                fields=["messages", "pydantic_messages", "agent_usage", "title", "title_set_by_user_at"],
             )
-            return None
+            conversation_usage = prepare_update_conversation(
+                self.conversation,
+                is_truncated=self._is_truncated,
+                question_stored=self._trail.question_stored,
+                request_message_id=self._incoming_message_id,
+                **kwargs,
+            )
+            self.conversation.save(
+                update_fields=["messages", "pydantic_messages", "agent_usage", "updated_at"]
+            )
+            self._trail.drop_rows()
+        return conversation_usage

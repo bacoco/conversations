@@ -42,11 +42,11 @@ def _mock_backend_class():
     return MagicMock(return_value=store)
 
 
-def _mock_parse_task(rag_document_id):
+def _mock_parse_task(rag_document_id, companion_key=None):
     """Mock the parse task so `.delay(...).get()` returns a fixed parse result."""
     task = MagicMock()
     async_result = MagicMock()
-    async_result.get.return_value = ("parsed content", rag_document_id)
+    async_result.get.return_value = (companion_key, rag_document_id)
     task.delay.return_value = async_result
     return task
 
@@ -80,7 +80,7 @@ async def test_parse_waits_for_a_ready_attachment_before_queueing(state):
     with (
         patch("chat.clients.pydantic_ai.document_store_backend", _mock_backend_class()),
         patch(
-            "chat.clients.pydantic_ai.parse_and_store_conversation_document_task",
+            "chat.clients.pydantic_ai.index_conversation_document_task",
             _mock_parse_task("doc-42"),
         ) as task,
         pytest.raises(ValueError, match="not ready"),
@@ -99,7 +99,7 @@ async def test_index_state_set_to_indexed_when_rag_document_id_returned():
     with (
         patch("chat.clients.pydantic_ai.document_store_backend", _mock_backend_class()),
         patch(
-            "chat.clients.pydantic_ai.parse_and_store_conversation_document_task",
+            "chat.clients.pydantic_ai.index_conversation_document_task",
             _mock_parse_task("doc-42"),
         ),
     ):
@@ -122,7 +122,7 @@ async def test_index_state_not_saved_when_rag_document_id_is_none():
     with (
         patch("chat.clients.pydantic_ai.document_store_backend", _mock_backend_class()),
         patch(
-            "chat.clients.pydantic_ai.parse_and_store_conversation_document_task",
+            "chat.clients.pydantic_ai.index_conversation_document_task",
             _mock_parse_task(None),
         ),
     ):
@@ -136,8 +136,8 @@ async def test_index_state_not_saved_when_rag_document_id_is_none():
 async def test_result_is_forgotten_when_parse_task_fails():
     """The result payload is dropped from the result backend even when the task fails.
 
-    Otherwise the (possibly large) parsed content would linger in the result
-    backend until `result_expires`.
+    Otherwise the task result would linger in the result backend until
+    `result_expires`.
     """
     conversation = await sync_to_async(ChatConversationFactory)(collection_id="col-1")
     service = AIAgentService(conversation, user=conversation.owner)
@@ -146,7 +146,7 @@ async def test_result_is_forgotten_when_parse_task_fails():
     task = _mock_failing_parse_task(RuntimeError("parse exploded"))
     with (
         patch("chat.clients.pydantic_ai.document_store_backend", _mock_backend_class()),
-        patch("chat.clients.pydantic_ai.parse_and_store_conversation_document_task", task),
+        patch("chat.clients.pydantic_ai.index_conversation_document_task", task),
         pytest.raises(RuntimeError, match="parse exploded"),
     ):
         await service._parse_input_documents([document])
@@ -168,7 +168,7 @@ async def test_task_is_revoked_when_result_wait_times_out():
     task = _mock_failing_parse_task(CeleryTimeoutError("result wait timed out"))
     with (
         patch("chat.clients.pydantic_ai.document_store_backend", _mock_backend_class()),
-        patch("chat.clients.pydantic_ai.parse_and_store_conversation_document_task", task),
+        patch("chat.clients.pydantic_ai.index_conversation_document_task", task),
         pytest.raises(CeleryTimeoutError, match="result wait timed out"),
     ):
         await service._parse_input_documents([document])
@@ -185,7 +185,7 @@ async def test_ready_attachment_is_only_queued_once_when_used_again():
     with (
         patch("chat.clients.pydantic_ai.document_store_backend", _mock_backend_class()),
         patch(
-            "chat.clients.pydantic_ai.parse_and_store_conversation_document_task",
+            "chat.clients.pydantic_ai.index_conversation_document_task",
             _mock_parse_task("doc-42"),
         ) as task,
     ):
@@ -207,14 +207,17 @@ async def test_parsing_preserves_the_original_and_stores_a_separate_markdown_com
     )
     original = b"%PDF-1.7 synthetic original bytes"
     await sync_to_async(default_storage.save)(attachment.key, BytesIO(original))
+    companion_key = await sync_to_async(default_storage.save)(
+        f"{attachment.key}.md", BytesIO(b"parsed content")
+    )
     document = DocumentUrl(
         url=f"{DOCUMENT_URL_PREFIX}{attachment.key}", media_type="application/pdf"
     )
     with (
         patch("chat.clients.pydantic_ai.document_store_backend", _mock_backend_class()),
         patch(
-            "chat.clients.pydantic_ai.parse_and_store_conversation_document_task",
-            _mock_parse_task("doc-42"),
+            "chat.clients.pydantic_ai.index_conversation_document_task",
+            _mock_parse_task("doc-42", companion_key=companion_key),
         ),
     ):
         await service._parse_input_documents([document])

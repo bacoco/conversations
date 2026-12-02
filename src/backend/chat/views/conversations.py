@@ -1,6 +1,5 @@
 """Chat conversation viewset and related endpoints."""
 
-import logging
 import os
 from datetime import timedelta
 
@@ -11,7 +10,9 @@ from django.utils import timezone
 from django.utils.module_loading import import_string
 
 import langfuse
-from drf_spectacular.utils import extend_schema
+import sentry_sdk
+import structlog
+from drf_spectacular.utils import PolymorphicProxySerializer, extend_schema
 from rest_framework import decorators, filters, mixins, permissions, status, viewsets
 from rest_framework.exceptions import MethodNotAllowed, PermissionDenied, ValidationError
 from rest_framework.response import Response
@@ -37,7 +38,12 @@ from chat.views.edit_in_docs import EditInDocsMixin
 from chat.views.filters import ProjectFilter, TitleSearchFilter
 from chat.views.helpers import _bulk_delete_s3_blobs, conditional_refresh_oidc_token
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
+
+# Every line tracing one turn goes to this logger rather than the module's, so
+# following a cycle is one filter (`chat.turn`) across the four modules that
+# take part in it, and its level can be raised or lowered on its own.
+turn_logger = structlog.get_logger("chat.turn")
 
 
 class ChatAttachmentMixin(AttachmentMixin):  # pylint: disable=abstract-method
@@ -112,11 +118,20 @@ class ChatViewSet(  # pylint: disable=too-many-ancestors, abstract-method
     queryset = models.ChatConversation.objects  # defined to be used in AttachmentMixin
 
     @extend_schema(
-        responses=serializers.ChatConversationSearchSerializer(many=True),
+        responses=PolymorphicProxySerializer(
+            component_name="ChatConversationListItem",
+            serializers=[
+                serializers.ChatConversationListSerializer,
+                serializers.ChatConversationSearchSerializer,
+            ],
+            resource_type_field_name=None,
+            many=True,
+        ),
         description=(
             "When the `title` query parameter is provided, returns search results "
             "with nested project info (id, title, icon) and no messages. "
-            "Without `title`, returns the default conversation list."
+            "Without `title`, returns the default conversation list (bare project id, "
+            "no messages: read them from the retrieve endpoint)."
         ),
     )
     def list(self, request, *args, **kwargs):
@@ -128,6 +143,8 @@ class ChatViewSet(  # pylint: disable=too-many-ancestors, abstract-method
         # Search results only include nested project info
         if self.action == "list" and self.request.query_params.get("title"):
             return serializers.ChatConversationSearchSerializer
+        if self.action == "list":
+            return serializers.ChatConversationListSerializer
         # A single retrieval nests project (id, title, icon) so the client can
         # read the conversation's project without a second request.
         if self.action == "retrieve":
@@ -149,9 +166,17 @@ class ChatViewSet(  # pylint: disable=too-many-ancestors, abstract-method
         ):
             qs = qs.select_related("project")
 
-        # Avoid an N+1 on the images_skipped serializer field: pre-compute
-        # the existence check in a single EXISTS subquery for list/retrieve.
-        if self.action in ("list", "retrieve") and not self.request.query_params.get("title"):
+        # Both list serializers only read these columns: skip loading the
+        # large JSON ones (message history, usage) of every listed row.
+        if self.action == "list":
+            fields = ["id", "title", "created_at", "updated_at", "project"]
+            if self.request.query_params.get("title"):
+                fields += ["project__id", "project__title", "project__icon"]
+            qs = qs.only(*fields)
+
+        # Avoid an extra query on the images_skipped serializer field: pre-compute
+        # the existence check in an EXISTS subquery for retrieve.
+        if self.action == "retrieve":
             qs = qs.annotate(
                 _has_project_image=Exists(
                     models.ChatConversationAttachment.objects.filter(
@@ -191,8 +216,9 @@ class ChatViewSet(  # pylint: disable=too-many-ancestors, abstract-method
         delete. The collection drop covers all per-doc Albert state in one
         call, so we do not iterate `delete_document` on each attachment here.
         S3 cleanup is needed because Django CASCADE drops attachment rows
-        without touching object storage. Markdown companions share their key
-        with the original, so unique keys are deduplicated upfront.
+        without touching object storage. Markdown companions have their own
+        `.md` key; unique keys are deduplicated upfront for historical
+        companions that still share their key with the original.
         """
         if instance.collection_id:
             try:
@@ -202,9 +228,9 @@ class ChatViewSet(  # pylint: disable=too-many-ancestors, abstract-method
                 )
             except Exception:  # pylint: disable=broad-except
                 logger.exception(
-                    "Failed to delete RAG collection %s for conversation %s",
-                    instance.collection_id,
-                    instance.pk,
+                    "rag_collection_delete_failed",
+                    collection_id=instance.collection_id,
+                    conversation_id=instance.pk,
                 )
 
         attachment_keys = set(instance.attachments.values_list("key", flat=True))
@@ -241,10 +267,17 @@ class ChatViewSet(  # pylint: disable=too-many-ancestors, abstract-method
         force_datagouv = query_params_serializer.validated_data["force_datagouv"]
         requested_model_hrid = query_params_serializer.validated_data["model_hrid"]
 
+        # Every line of the turn, whatever module writes it, names the conversation.
+        # So does a Sentry event: under ASGI, an error in the streamed response
+        # is captured outside the task these log ids are bound in.
+        structlog.contextvars.bind_contextvars(conversation_id=pk)
+        sentry_sdk.set_tag("conversation_id", pk)
         raw_messages = request.data.get("messages")
-        logger.info(
-            "Received %d messages",
-            len(raw_messages) if isinstance(raw_messages, list) else 0,
+        turn_logger.info(
+            "turn_requested",
+            messages=len(raw_messages) if isinstance(raw_messages, list) else 0,
+            model_hrid=requested_model_hrid or "default",
+            force_web_search=force_web_search,
         )
 
         # Refuse the message while a project file is still being malware-scanned:
@@ -288,21 +321,15 @@ class ChatViewSet(  # pylint: disable=too-many-ancestors, abstract-method
             # Log validation error, because it should not happen
             # If there is a problem, we need to fix the frontend or backend...
             # Only the field names: the error details echo the user's input.
-            logger.error("Frontend input error on fields: %s", sorted(exc.detail))
+            logger.error("frontend_input_invalid", fields=sorted(exc.detail))
             raise  # Let DRF handle the exception and return a 400 response
 
         messages = serializer.validated_data["messages"]
 
-        logger.info("Validated %d messages", len(messages))
+        logger.info("messages_validated", count=len(messages))
 
         if not messages:
             return Response({"error": "No messages provided"}, status=status.HTTP_400_BAD_REQUEST)
-
-        # Warning: the messages should be stored more securely in production
-        conversation.ui_messages = request.data.get("messages", [])
-        # `updated_at` is auto_now; Django skips auto_now fields when
-        # update_fields is set, so list it explicitly to preserve the bump.
-        update_fields = ["ui_messages", "updated_at"]
 
         # Pin the model the first time the conversation is exercised. Existing
         # conversations keep their pinned model so a recovered main model never
@@ -319,7 +346,9 @@ class ChatViewSet(  # pylint: disable=too-many-ancestors, abstract-method
             else:
                 conversation.refresh_from_db(fields=["model_hrid"])
 
-        conversation.save(update_fields=update_fields)
+        # `updated_at` is auto_now; Django skips auto_now fields when
+        # update_fields is set, so list it explicitly to preserve the bump.
+        conversation.save(update_fields=["updated_at"])
 
         ai_service = AIAgentService(
             conversation=conversation,
@@ -330,6 +359,8 @@ class ChatViewSet(  # pylint: disable=too-many-ancestors, abstract-method
                 self.request.user.language
                 or self.request.LANGUAGE_CODE  # from the LocaleMiddleware
             ),
+            # One id for the turn's log lines, Sentry events and Langfuse trace
+            trace_id=structlog.contextvars.get_contextvars().get("request_id"),
         )
 
         # This environment variable allows switching between sync and async streaming modes
@@ -338,17 +369,22 @@ class ChatViewSet(  # pylint: disable=too-many-ancestors, abstract-method
         is_async_mode = os.environ.get("PYTHON_SERVER_MODE", "sync") == "async"
 
         if is_async_mode:
-            logger.debug("Using ASYNC streaming for chat conversation.")
+            logger.debug("streaming_mode_selected", mode="async")
             base_stream = ai_service.stream_data_async(
                 messages, force_web_search=force_web_search, force_datagouv=force_datagouv
             )
-            streaming_content = stream_with_keepalive_async(base_stream)
+            # The keepalive loop ticks while the turn is blocked and producing
+            # nothing, which is the only moment a turn can say it is still
+            # running without saying anything else.
+            streaming_content = stream_with_keepalive_async(base_stream, ai_service.beat)
         else:
-            logger.debug("Using SYNC streaming for chat conversation.")
+            logger.debug("streaming_mode_selected", mode="sync")
             base_stream = ai_service.stream_data(
                 messages, force_web_search=force_web_search, force_datagouv=force_datagouv
             )
-            streaming_content = stream_with_keepalive_sync(base_stream)
+            streaming_content = stream_with_keepalive_sync(base_stream, ai_service.beat_sync)
+
+        turn_logger.info("streaming_response_opened", mode="async" if is_async_mode else "sync")
         response = StreamingHttpResponse(
             streaming_content,
             content_type=SSE_MIME_TYPE,
@@ -374,15 +410,9 @@ class ChatViewSet(  # pylint: disable=too-many-ancestors, abstract-method
         It is used to stop the streaming when the user decides to cancel the chat.
 
         Note:
-            We currently use uWSGI workers, which will not automatically stop the streaming
-            when the request is cancelled by the client. Therefore, we need to
-            explicitly stop the streaming by calling this endpoint.
-            When (if) we switch to Gunicorn with Uvicorn workers, this will not be necessary
-            as the Uvicorn workers will automatically stop the streaming when the request
-            is cancelled. BUT, we will then need to handle the streaming cancellation when the
-            user is simply offline and still waiting for a response and the conversation to
-            be updated with the result. So this endpoint will still be useful to be able to
-            detect the cancellation of the streaming versus the user being offline.
+            Leaving the page does not stop a turn: the server keeps it running
+            so that a refreshed page can pick up the answer. This endpoint is
+            how a user stops one; the turn checks for the flag as it runs.
 
         Args:
             request: The HTTP request object.

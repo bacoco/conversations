@@ -1,12 +1,13 @@
 """Django configuration mixin for Staan settings."""
 
 from configurations import values
+from lasuite.configuration.values import SecretFileValue
 
 
 class StaanSettings:
     """Staan settings for web_search_staan tool."""
 
-    STAAN_API_KEY = values.Value(
+    STAAN_API_KEY = SecretFileValue(
         default=None,
         environ_name="STAAN_API_KEY",
         environ_prefix=None,
@@ -35,5 +36,15 @@ class StaanSettings:
         default=0.1,
         help_text="Minimum relevance score for a chunk to be returned by the API (0 to 1)",
         environ_name="STAAN_MIN_SNIPPET_SCORE",
+        environ_prefix=None,
+    )
+    STAAN_EXCLUDE_DOMAINS = values.ListValue(
+        default=None,
+        help_text=(
+            "Domains sent as exclude_domains on every search (max 20, lowercase, no scheme "
+            "or www). Any value routes Staan to its fresher index: example.invalid (RFC "
+            "2606) gets it without excluding a real site. Unset, no filter is sent."
+        ),
+        environ_name="STAAN_EXCLUDE_DOMAINS",
         environ_prefix=None,
     )

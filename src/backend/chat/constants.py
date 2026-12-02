@@ -14,6 +14,12 @@ PDF_MIME_TYPE = "application/pdf"  # routed to the dedicated PDF parser
 MARKDOWN_MIME_TYPE = "text/markdown"  # markdown companion stored for indexed files
 SSE_MIME_TYPE = "text/event-stream"  # Server-Sent Events streaming responses
 
+# Spreadsheet attachments analyzed through the tabular tools (chat.tabular) instead of
+# being RAG-indexed or inlined in the document context.
+CSV_MIME_TYPES = ("text/csv", "application/csv")
+XLSX_MIME_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+TABULAR_MIME_TYPES = (*CSV_MIME_TYPES, XLSX_MIME_TYPE)
+
 # Access values exposed to the model in the documents listing. Keep in sync
 # with the `Access` Literal in chat.document_context_builder (Python's Literal
 # can't reference module-level constants).
@@ -35,6 +41,23 @@ HISTORY_SUMMARY_CLAIM_TTL_SECONDS = SUMMARIZATION_TASK_TIME_LIMIT + 60
 DEINDEX_TASK_SOFT_TIME_LIMIT = 1500  # seconds, raises SoftTimeLimitExceeded
 DEINDEX_TASK_TIME_LIMIT = 1800  # seconds, worker is SIGKILLed
 
+# Tabular query limits. The task limits bound the whole load + query; the caller
+# stops waiting a bit after the hard limit.
+TABULAR_QUERY_MAX_ROWS = 100
+# Bounds every task output (description, query result, error), which goes into the
+# model context: ~10k tokens.
+TABULAR_MAX_OUTPUT_CHARS = 30_000
+TABULAR_TASK_SOFT_TIME_LIMIT = 50  # seconds, raises SoftTimeLimitExceeded
+TABULAR_TASK_TIME_LIMIT = 60  # seconds, worker is SIGKILLed
+TABULAR_RESULT_TIMEOUT_SECONDS = TABULAR_TASK_TIME_LIMIT + 10
+# The task stores its output under this prefix; the tool deletes it once read. It
+# stops this long before the tool's deadline, to cover clock skew between pods.
+TABULAR_RESULTS_PREFIX = "tabular-results/"
+TABULAR_RESULT_WRITE_MARGIN_SECONDS = 5
+# An output still stored this long after it was written will never be read: the
+# periodic purge deletes it.
+TABULAR_RESULTS_MAX_AGE_SECONDS = 3600
+
 # After the triggering turn enqueues the summarization task, how long the
 # wait loop tolerates "no live claim yet" before giving up and failing the
 # turn (covers broker latency and a short worker backlog). Generation stays
@@ -55,3 +78,26 @@ HISTORY_SUMMARY_CLAIM_DEAD_GRACE_SECONDS = 10
 # bounds the DB load per concurrent over-budget turn; summaries take seconds,
 # so a couple-second cadence is responsive enough.
 HISTORY_SUMMARY_POLL_INTERVAL_SECONDS = 2
+
+# How the turn in flight is written to `ChatStreamChunk`. Text is appended
+# often and cheaply, and carries only what is new. A snapshot of the whole turn
+# is appended only when its structure changes - the question, and a tool step
+# once its returns are in the run - because it is the only kind of row that can
+# carry structure and the request the answer belongs to. Rebuilding the turn
+# means taking the last snapshot and adding the text appended after it, so
+# these two numbers bound how much of an answer a turn cut short can lose.
+STREAM_TEXT_FLUSH_INTERVAL_SECONDS = 0.25
+STREAM_TEXT_FLUSH_CHARS = 200
+
+# How long after its last row a turn is still considered to be running. Past
+# it, the chunks are read as what an interrupted turn left behind rather than
+# as an answer still on its way.
+#
+# Must stay comfortably above KEEPALIVE_INTERVAL: a turn blocked on a document
+# parse or a tool call produces nothing for minutes, and what keeps it from
+# reading as abandoned is the beat row the keepalive loop appends on every
+# tick. Below that interval a running turn would look dead, and a turn from
+# another tab would fold and delete its trail from under it. Above it, the only
+# cost is that a turn whose reader vanished keeps looking live for one window,
+# which resolves itself.
+STREAM_LIVE_WINDOW_SECONDS = 120

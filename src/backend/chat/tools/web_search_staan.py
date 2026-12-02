@@ -1,18 +1,19 @@
 """Web search tool using Staan for the chat agent."""
 
-import logging
-
 from django.conf import settings
 
 import httpx
+import structlog
 from pydantic_ai import RunContext
 from pydantic_ai.exceptions import ModelRetry
 from pydantic_ai.messages import ToolReturn
 
+from core import instrumentation
+
 from chat.tools.exceptions import ModelCannotRetry
 from chat.tools.utils import last_model_retry_soft_fail
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 STAAN_SEARCH_URL = "https://api.staan.ai/v2/search/web"
 
@@ -63,10 +64,14 @@ async def staan_search(query: str, market: str) -> dict:
     params = {
         "q": query,
         "market": market,
-        "extra_snippets": "true" if settings.STAAN_SEARCH_EXTRA_SNIPPETS else "false",
+        "extra_snippets": settings.STAAN_SEARCH_EXTRA_SNIPPETS,
         "max_snippets": settings.STAAN_MAX_SNIPPETS_PER_URL,
         "min_score": settings.STAAN_MIN_SNIPPET_SCORE,
     }
+    # Undocumented Staan behaviour: any domain filter routes the search to a fresher
+    # index, even one naming a domain that cannot exist.
+    if settings.STAAN_EXCLUDE_DOMAINS:
+        params["exclude_domains"] = settings.STAAN_EXCLUDE_DOMAINS
 
     headers = {
         "Authorization": f"Bearer {settings.STAAN_API_KEY}",
@@ -74,43 +79,47 @@ async def staan_search(query: str, market: str) -> dict:
 
     try:
         async with httpx.AsyncClient(timeout=settings.STAAN_API_TIMEOUT) as client:
-            response = await client.get(
-                STAAN_SEARCH_URL,
-                params=params,
-                headers=headers,
-            )
-            response.raise_for_status()
+            with instrumentation.outgoing_request("staan", "search") as observed:
+                response = await client.post(
+                    STAAN_SEARCH_URL,
+                    json=params,
+                    headers=headers,
+                )
+                observed.status = response.status_code
+                response.raise_for_status()
             return response.json()
 
-    # httpx renders the failing request url, query string included, into str(exc), so
-    # the logs below report the status and the endpoint instead: never the user's query.
+    # The query travels in the POST body, so it is not in the url; the logs below still
+    # report only the status and the endpoint, never the exception or the response body.
     except httpx.HTTPStatusError as exc:
         status_code = exc.response.status_code
         if status_code == 429:
             logger.warning(
-                "Staan API rate limited (status %s) on %s", status_code, STAAN_SEARCH_URL
+                "staan_api_rate_limited", status_code=status_code, endpoint=STAAN_SEARCH_URL
             )
             raise ModelRetry(
                 "The search API is rate limited. Please wait a moment and try again."
             ) from exc
         if status_code >= 500:
             logger.warning(
-                "Staan API server error (status %s) on %s", status_code, STAAN_SEARCH_URL
+                "staan_api_server_error", status_code=status_code, endpoint=STAAN_SEARCH_URL
             )
             raise ModelRetry(
                 "The search service is temporarily unavailable due to a server error. Retrying..."
             ) from exc
 
-        logger.error("Staan API client error (status %s) on %s", status_code, STAAN_SEARCH_URL)
+        logger.error("staan_api_client_error", status_code=status_code, endpoint=STAAN_SEARCH_URL)
         raise ModelCannotRetry(
             f"Web search failed with a client error (status {status_code}). "
             "You must explain this to the user and not try to answer based on your knowledge."
         ) from exc
     except httpx.TimeoutException as exc:
-        logger.warning("Staan API timeout on %s", STAAN_SEARCH_URL)
+        logger.warning("staan_api_timeout", endpoint=STAAN_SEARCH_URL)
         raise ModelRetry("The search request timed out. Retrying with a fresh attempt...") from exc
     except httpx.HTTPError as exc:
-        logger.warning("Staan API connection error on %s: %s", STAAN_SEARCH_URL, type(exc).__name__)
+        logger.warning(
+            "staan_api_connection_error", endpoint=STAAN_SEARCH_URL, error=type(exc).__name__
+        )
         raise ModelRetry(
             f"Connection error while searching the web: {type(exc).__name__}. Retrying..."
         ) from exc
@@ -184,13 +193,13 @@ async def web_search_staan(ctx: RunContext, query: str) -> ToolReturn:
         ToolReturn: Result of the search.
     """
     market = resolve_staan_market(ctx.deps.language)
-    logger.debug("Starting Staan web search for market %s", market)
+    logger.debug("web_search_started", mode="staan", market=market)
     try:
         payload = await staan_search(query, market)
         logger.debug(
-            "Staan API confirmed market=%s (requested=%s)",
-            (payload.get("query") or {}).get("market"),
-            market,
+            "staan_market_confirmed",
+            market=(payload.get("query") or {}).get("market"),
+            requested_market=market,
         )
 
         formatted_results = format_staan(payload)
@@ -208,7 +217,7 @@ async def web_search_staan(ctx: RunContext, query: str) -> ToolReturn:
     except ModelCannotRetry, ModelRetry:
         raise
     except Exception as exc:
-        logger.exception("Unexpected error in web_search_staan: %s", exc)
+        logger.exception("web_search_unexpected_error", mode="staan")
         raise ModelCannotRetry(
             f"An unexpected error occurred during web search: {type(exc).__name__}. "
             "You must explain this to the user and not try to answer based on your knowledge."

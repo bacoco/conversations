@@ -11,22 +11,165 @@ and this project adheres to
 ### Added
 
 - ✨(front) add an optional prompt-writing side panel (coach, course, prompt library)
+## [0.0.31] - 2026-12-01
+
+### Changed
+
+- ⬆️(front) upgrade javascript dependencies and fix CVEs
+- ⬆️(back) upgrade python dependencies
+- ➖(front) draw the loading spinner as an svg and drop lottie-react
+- ⬆️(front) upgrade nginx base image to alpine3.24
+
+### Removed
+
+- 🔥(back) drop the unused raw copy of the messages sent by the frontend
+
+## [0.0.30] - 2026-11-30
+
+### Added
+
+- ✨(back) read La Suite Docs documents from pasted Docs links
+- 🔊(back) correlate Sentry, Langfuse and logs through the request id
+- 📝(project) add publiccode.yml
+- ✨(back) build slide decks from attached documents at the requested length
+- ✨(back) build a generated slide deck out of the user's own pptx
+- ✨(back) restyle and edit a generated slide deck from the conversation
+- 🔒️(front) add security headers to frontend responses
+- ✨(front) add a copy button to user messages
+
+### Changed
+
+- ♻️(back) move the generic connector code into chat/connectors
+- 🔨(project) bump backend, publiccode and changelog on release
+- 📝(doc) redraw the architecture diagram
+- ⚡️(back) speed up the sidebar conversation list
+- ⚡️(back) speed up the job that de-indexes inactive collections
+- 🚸(front) make the whole sidebar row clickable
+- ⬆️(back) upgrade python dependencies
+- ⬆️(front) upgrade javascript dependencies
+- 🚸(front) shorten and shrink the model error message
 
 ### Fixed
 
+- 🐛(back) allow routing Staan searches to its fresher index
+- 🐛(back) list pasted Docs links that were read as sources of the answer
+- 🔒️(back) match emails ignoring the ASCII case only
+- 🐛(back) stop claiming a template or style was applied to a slide deck
+- 🔒️(back) keep untrusted text inside its summary prompt blocks
+- ✅(back) scope the admin stored size test to its own rows
+- 🐛(front) show the thinking spinner whenever the answer is not moving
+- 🐛(front) translate the user menu in the user's language
+- 🐛(front) read the terms of service link from the theme customization
+
+## [0.0.29] - 2026-11-15
+
+### Added
+
+- ✨(front) draw spreadsheet query charts
+- ✨(back) chart spreadsheet query results on request
+- ✨(back) add a calculator tool for exact arithmetic
+- 💬(front) show a calculating label while the calculator runs
+- ✨(back) make the OIDC roles claim name configurable
+- ✨(back) analyze csv and xlsx attachments with a structured query tool
+
+### Removed
+
+- 🔥(helm) remove unused console handler log level variable
+
+### Changed
+
+- ⬆️(back) upgrade python dependencies and fix CVEs
+- ⬆️(front,mail) upgrade dependencies and fix CVEs
+- ♻️(back) split the agent service into turn modules
+- 🔊(back) log structured JSON lines in production
+
+### Fixed
+
+- 💄(front) align the DataGouv item in the input menu
+- 🔒️(back) keep emails, urls and document names out of the logs
+- 🐛(back) store csv uploads detected as plain text as csv
+
+## [0.0.28] - 2026-11-03
+
+### Changed
+
+- 🔧(renovate) schedule dependency updates on sunday
+
+### Added
+
+- ✨(back) add opt-in output token limit per message
+- 🔒️(back) lock out repeated failed admin logins
+- 🔒️(back) require strong admin passwords and hash them with Argon2
+- 🔒️(back) add a Content-Security-Policy to backend responses
+- ✨(back) read secrets from files
+- ✨(back) add an OpenAI-compatible OCR parser for PDF documents
+
+### Changed
+
+- 🔒️(back) raise HSTS to one year, make subdomains and preload opt-in
+- 🔒️(back) require https for OIDC redirects in production
+
+### Changed
+
+- 🔒️(back) upgrade authlib, dnspython and pypdf to fix CVEs
+- ⬆️(back,front) upgrade minor and patch dependencies
+
+### Fixed
+
+- 🐛(back) keep parsed conversation documents out of the Celery result backend
+- 🐛(back) accept list content in non-streaming Albert responses
+- 🐛(back) stop losing chat turns when a document contains NUL characters
+- 🐛(ci) key the Playwright browser cache on the Ubuntu release
+- 🔇(back) log tool retries as warnings, keep the cause on exhaustion
+- 🐛(back) skip filing a turn whose conversation was deleted
+- 🐛(oidc) log in the active user when several users share an email
+- 🐛(frontend) keep chat working in older browsers
+
+## [0.0.27] - 2026-10-28
+
+### Changed
+
+- 🔒️(front) upgrade undici and zod to fix CVE-2026-109869 and CVE-2023-54404
+- 🔒️(back) upgrade pypdf to 6.21.2 to fix DoS CVEs
+- 💬(front) reword the message shown while project files are processed
+
+### Fixed
+
+- 🐛(back) add socket timeouts to the Redis cache and Celery clients
+
+## [0.0.26] - 2026-10-22
+
+- ✨(back) add opt-in prometheus metrics on `/metrics`
+- ✨(back) measure model requests, chat streams and outgoing calls
+- ✨(helm) add a ServiceMonitor and a PodMonitor for the backend metrics
+- 📝(project) add pull request and AI usage policy
+- ✨(back) make the Sentry backend traces sample rate configurable
+- ✨(helm) serve a custom robots.txt from the frontend
+
+### Changed
+
+- 🔒️(front) upgrade dompurify to 3.4.17 to fix security issues
+- 🔒️(back) upgrade djangorestframework to 3.18.3 to fix security issues
+- 🔒️(back) upgrade brotli to fix CVE-2026-111497
+- 🔒️(back) upgrade certifi and pillow to fix CVEs
+- 🔧(docker) replace maildev with mailcatcher like other La Suite projects
+- ⬆️(dependencies) upgrade back-end and front-end dependencies
+- ⬆️(back) upgrade pydantic-ai to 2.52.0 and switch to httpx2
+- 💄(back) change high traffic wording and lower alert level
+
+### Fixed
+
+- 🐛(back) keep the original file of a document attached to a conversation
+- 💄(front) add margin-top for the carbon impact module.
 - ⚡️(front) disable posthog-js periodic feature flag reloads
 - 🐛(front) avoid stale pages and blank screens after a deploy
 - 🐛(front) ask to reload when a new version has been deployed
+- 🐛(ci) remove the shell default suffix from the DOCKER_USER build argument
 
 ### Security
 
 - 🔒️(project) keep user prompts out of logs and telemetry
 - 🔒️(docker) bind dev compose ports to localhost only
-
-### Changed
-
-- ⬆️(dependencies) upgrade back-end and front-end dependencies
-- ⬆️(back) upgrade pydantic-ai to 2.52.0 and switch to httpx2
 
 ## [0.0.25] - 2026-10-01
 
@@ -36,6 +179,7 @@ and this project adheres to
 - ✨(back) add the data.gouv connector for a beta cohort
 - ✨(back) add Staan web search tool
 - ✨(front) let users activate or force the DataGouv connector
+- 🔧(evals) add run_evals management command
 
 ### Changed
 
@@ -52,6 +196,8 @@ and this project adheres to
 
 ### Fixed
 
+- 🐛(back) keep a turn that is interrupted by appending it as it is produced
+- 🚸(front) wait for an answer still generating after leaving the conversation
 - ✅(back) make the project list query counts independent of test order
 - 👷(ci) pull the MinIO images from quay.io instead of Docker Hub
 - 🐛(ci) fix the CHANGELOG check failing when a pull request is opened
@@ -521,9 +667,20 @@ and this project adheres to
 - ✨(langfuse) allow user to score messages from LLM #6
 - ✨(onboarding) add activation code logic for launch #62
 - 💄(chat) add code highlighting for LLM responses #67
-- 🔧(evals) add run_evals management command
 
-[unreleased]: https://github.com/suitenumerique/conversations/compare/v0.0.25...main
+[unreleased]: https://github.com/suitenumerique/conversations/compare/v0.0.31...main
+
+[0.0.31]: https://github.com/suitenumerique/conversations/compare/v0.0.30...v0.0.31
+
+[0.0.30]: https://github.com/suitenumerique/conversations/compare/v0.0.29...v0.0.30
+
+[0.0.29]: https://github.com/suitenumerique/conversations/compare/v0.0.28...v0.0.29
+
+[0.0.28]: https://github.com/suitenumerique/conversations/compare/v0.0.27...v0.0.28
+
+[0.0.27]: https://github.com/suitenumerique/conversations/compare/v0.0.26...v0.0.27
+
+[0.0.26]: https://github.com/suitenumerique/conversations/compare/v0.0.25...v0.0.26
 
 [0.0.25]: https://github.com/suitenumerique/conversations/compare/v0.0.24...v0.0.25
 
