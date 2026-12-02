@@ -36,6 +36,10 @@ it('uses the server model for guided questions and plain-text answers', async ()
         .slice(1)
         .map(([, request]) => JSON.parse(request.body).model),
     ).toEqual(['openweight-small', 'openweight-small']);
+    const guidedRequest = JSON.parse(fetchMock.mock.calls[1][1].body);
+    expect(guidedRequest.messages[0].content).not.toContain(
+      'Deux jours par semaine',
+    );
   } finally {
     fetchMock.mockReset().mockResolvedValueOnce(Response.json({}));
     await getConfig();
