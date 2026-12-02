@@ -1,0 +1,18 @@
+before revision 3fb6a8d5b89434a7a126c2d38edf2ecf21bc0e66
+pytest exit 1
+SAME_EVENT_LOOP_PASS False
+HTTP_STREAM ['data: {"type":"start","messageId":"m"}', 'data: {"type":"text-start","id":"t"}', 'data: {"type":"text-delta","id":"t","delta":"final application text"}', 'data: {"type":"text-end","id":"t"}', 'data: {"type":"finish","finishReason":"stop","messageMetadata":{"co2_impact":0.1}}', 'data: [DONE]']
+SAME_EVENT_LOOP_PASS True
+HTTP_STREAM ['data: {"type":"start","messageId":"m"}', 'data: {"type":"text-start","id":"t"}']
+FAILED test_keepalive_asgi.py::test_keepalive_preserves_asgi_stream_end[True]
+FAILED chat/tests/test_keepalive.py::test_keepalive_drains_frames_queued_at_the_timeout
+FAILED chat/tests/test_keepalive.py::test_keepalive_propagates_a_timeout_from_its_source
+=================== 3 failed, 1 passed, 3 warnings in 7.54s ====================
+
+after revision b0d78384344857fb62c49c65b8508236f2b9e62c
+pytest exit 0
+SAME_EVENT_LOOP_PASS False
+HTTP_STREAM ['data: {"type":"start","messageId":"m"}', 'data: {"type":"text-start","id":"t"}', 'data: {"type":"text-delta","id":"t","delta":"final application text"}', 'data: {"type":"text-end","id":"t"}', 'data: {"type":"finish","finishReason":"stop","messageMetadata":{"co2_impact":0.1}}', 'data: [DONE]']
+SAME_EVENT_LOOP_PASS True
+HTTP_STREAM ['data: {"type":"start","messageId":"m"}', 'data: {"type":"text-start","id":"t"}', 'data: {"type":"text-delta","id":"t","delta":"final application text"}', 'data: {"type":"text-end","id":"t"}', 'data: {"type":"finish","finishReason":"stop","messageMetadata":{"co2_impact":0.1}}', 'data: [DONE]']
+======================= 18 passed, 3 warnings in 24.67s ========================
