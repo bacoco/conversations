@@ -10,6 +10,12 @@ from django.core.exceptions import PermissionDenied
 import httpx
 
 
+def docs_url(relative_path: str) -> str:
+    """Resolve a Docs path within the configured deployment prefix."""
+    base_url = settings.DOCS_BASE_URL
+    return urljoin(f"{base_url.rstrip('/')}/" if base_url else base_url, relative_path)
+
+
 class DocsClient:
     """
     Client for interacting with the La Suite Docs External API.
@@ -22,7 +28,7 @@ class DocsClient:
         """Initialize the DocsClient with necessary configuration.
         The API URL and timeout are set based on Django settings."""
         self.timeout = settings.DOCS_API_TIMEOUT
-        self.api_url = urljoin(settings.DOCS_BASE_URL, "external_api/v1.0/")
+        self.api_url = docs_url("external_api/v1.0/")
 
     def get_access_token(self, session):
         """Retrieve the OIDC access token from the user's session."""
