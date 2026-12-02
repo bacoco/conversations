@@ -60,8 +60,7 @@ describe('guided prompt filling', () => {
     expect(await screen.findByText('Who is it for?')).toBeInTheDocument();
     const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(init.body as string).toContain('[recipient]');
-    // Nestor talks with the stronger chat model.
-    expect(init.body as string).toContain('mistral-medium');
+    expect(JSON.parse(init.body as string).model).toBe('openweight-medium');
 
     fireEvent.click(screen.getByRole('button', { name: 'My team' }));
 
@@ -161,6 +160,6 @@ describe('guided prompt filling', () => {
     ).toBeInTheDocument();
     const [, second] = fetchMock.mock.calls[1] as [string, RequestInit];
     expect(second.body as string).toContain('Long prompt.');
-    expect(second.body as string).toContain('mistral-medium');
+    expect(JSON.parse(second.body as string).model).toBe('openweight-medium');
   });
 });
